@@ -14,9 +14,9 @@ public class DepthAdapter extends AbsAdapter<DepthEntry, NormalBuildConfig> {
     public final static int BID = 0;//买单类型
     public final static int ASK = 1;//卖单类型
 
-    public DepthAdapter(int baseScale, int quoteScale, String baseUnit, String quoteUnit) {
+    public DepthAdapter(int baseScale, int quoteScale, int quantifyScale, String baseUnit, String quoteUnit) {
         super(new NormalBuildConfig());
-        setScale(baseScale, quoteScale, baseUnit, quoteUnit);
+        setScale(baseScale, quoteScale, quantifyScale, baseUnit, quoteUnit);
     }
 
     @Override
@@ -24,14 +24,6 @@ public class DepthAdapter extends AbsAdapter<DepthEntry, NormalBuildConfig> {
         buildConfig.setInit(true);
         computeData(data, startPosition);
         buildValueScale(data, startPosition);
-    }
-
-    /**
-     * 在给定的范围内，计算最大值和最小值
-     */
-    @Override
-    public void calculateMinAndMax(int start, int end) {
-
     }
 
     /**

@@ -6,6 +6,8 @@ k线图，实现了柔滑缩放，滑动加载更多。长按选中等交互，�
 ![输入图片说明](https://images.gitee.com/uploads/images/2018/1222/215257_09148c33_1444166.jpeg "demo.jpg")。![输入图片说明](https://images.gitee.com/uploads/images/2019/0216/102726_b9c52513_1444166.jpeg "1031550283584_.pic_gaitubao_com_346x717.jpg")
 ![20241218-100242](https://github.com/user-attachments/assets/0bcac3a7-06a8-483c-b1cf-d45ecb74499e)
 
+[项目文档](docs/README.md)
+
 ## BaseAttribute
 
 | Attribute Name                      | Default Value               | Description                                        |
@@ -86,8 +88,8 @@ k线图，实现了柔滑缩放，滑动加载更多。长按选中等交互，�
 | spreadCursorPaddingVertical         | 6f                          | （展开时）游标文字垂直Padding                                 |
 | spreadTriangleWidth                 | 10                          | （展开时）游标三角宽度                                        |
 | spreadTriangleHeight                | 10                          | （展开时）游标三角高度                                        |
-| increasingColor                     | 0xffB5FC00                  | 上涨颜色（亮色）                                           |
-| decreasingColor                     | 0xffFE0D5E                  | 下跌颜色（亮色）                                           |
+| increasingColor                     | 0xffB5FC00                  | 上涨颜色（含 B 标签）                                           |
+| decreasingColor                     | 0xffFE0D5E                  | 下跌颜色（含 S 标签）                                           |
 | darkColorAlpha                      | 1f                          | （暗色）透明度（基于涨跌色配合透明度来实现暗色）                           |
 | shaderBeginColorAlpha               | 0.35f                       | 阴影开始颜色的透明度                                         |
 | shaderEndColorAlpha                 | 0.05f                       | 阴影结束颜色的透明度                                         |
@@ -124,6 +126,7 @@ k线图，实现了柔滑缩放，滑动加载更多。长按选中等交互，�
 | breathingLampAutoTwinkleInterval    | 1100                        | 呼吸灯自动闪烁时间（0为不自动闪烁）                                 |
 | markerPointTextMarginVertical       | 8                           | 标记点文字垂直边距                                          |
 | markerPointTextMarginHorizontal     | 12                          | 标记点文字水平边距                                          |
+| markerPointCornerRadius             | 1dp                         | B、S 标签主体圆角半径，0dp 为直角                              |
 | markerPointMinMargin                | 2                           | 标记点最小边距                                            |
 | markerPointLineWidth                | 2                           | 标记点连接线宽度                                           |
 | markerPointLineDefaultLength        | 20                          | 标记点连接线默认长度                                         |
@@ -131,8 +134,6 @@ k线图，实现了柔滑缩放，滑动加载更多。长按选中等交互，�
 | markerPointJointMargin              | 6                           | 标记点接点边距（小圆点距离K线柱的距离）                               |
 | markerPointTextSize                 | 20                          | 标记点文字大小                                            |
 | markerPointTextColor                | 0xFFFFFFFF                  | 标记点文字颜色                                            |
-| markerPointColorB                   | 0xFFFF8100                  | B标记点颜色                                             |
-| markerPointColorS                   | 0xFF00ABFF                  | S标记点颜色                                             |
 | markerPointColorT                   | 0xFF27BCC4                  | T标记点颜色                                             |
 | loadingTextSize                     | 26                          | loading文字大小                                        |
 | loadingTextColor                    | 0xffffffff                  | loading文字颜色                                        |

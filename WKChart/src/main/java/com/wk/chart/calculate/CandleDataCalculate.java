@@ -20,7 +20,7 @@ public class CandleDataCalculate {
     /**
      * 计算 MA
      */
-    public void calculateMA(
+    public void calculateCandleMA(
             @NonNull List<CandleEntry> data,
             @NonNull IndexBuildConfig indicatorConfig,
             @NonNull ValueFormatter formatter,
@@ -28,52 +28,71 @@ public class CandleDataCalculate {
             int startPosition
     ) {
         IndexConfigEntry candleIndicatorTag = indicatorConfig.getIndexTags(IndexType.CANDLE_MA);
-        IndexConfigEntry volumeIndicatorTag = indicatorConfig.getIndexTags(IndexType.VOLUME_MA);
         int candleIndicatorCount = null == candleIndicatorTag ? 0 : candleIndicatorTag.getFlagEntries().length;
-        int volumeIndicatorCount = null == volumeIndicatorTag ? 0 : volumeIndicatorTag.getFlagEntries().length;
-        double[] candleMA, volumeMA;
+        double[] candleMA;
         if (startPosition == 0) {
             candleMA = new double[candleIndicatorCount];
-            volumeMA = new double[volumeIndicatorCount];
         } else {
             candleMA = null == calculationCache.candleMA ? new double[candleIndicatorCount] : calculationCache.candleMA.clone();
-            volumeMA = null == calculationCache.volumeMA ? new double[volumeIndicatorCount] : calculationCache.volumeMA.clone();
         }
         for (int i = startPosition, z = data.size(); i < z; i++) {
             CandleEntry entry = data.get(i);
             //计算蜡烛图MA值
             ValueEntry[] candleValues = new ValueEntry[candleIndicatorCount];
             for (int j = 0; j < candleIndicatorCount; j++) {
-                candleMA[j] += entry.getClose().value;
+                candleMA[j] += entry.getCloseValue().value;
                 int flag = (int) candleIndicatorTag.getFlagEntries()[j].getFlag();
                 int startIndex = flag - 1;
                 if (i > startIndex) {
-                    candleMA[j] -= data.get(i - flag).getClose().value;
+                    candleMA[j] -= data.get(i - flag).getCloseValue().value;
                     candleValues[j] = new ValueEntry(candleMA[j] / flag).formatFixed(formatter, scale.getQuoteScale());
                 } else if (i == startIndex) {
                     candleValues[j] = new ValueEntry(candleMA[j] / flag).formatFixed(formatter, scale.getQuoteScale());
                 }
             }
             //存储此次计算结果
-            entry.putLineIndex(IndexType.CANDLE_MA, candleValues);
-            //计算交易量图MA值
-            ValueEntry[] volumeValues = new ValueEntry[volumeIndicatorCount];
-            for (int j = 0; j < volumeIndicatorCount; j++) {
-                volumeMA[j] += entry.getVolume().value;
-                int flag = (int) volumeIndicatorTag.getFlagEntries()[j].getFlag();
-                int startIndex = flag - 1;
-                if (i > startIndex) {
-                    volumeMA[j] -= data.get(i - flag).getVolume().value;
-                    volumeValues[j] = new ValueEntry(volumeMA[j] / flag).formatUnit(formatter, 2);
-                } else if (i == startIndex) {
-                    volumeValues[j] = new ValueEntry(volumeMA[j] / flag).formatUnit(formatter, 2);
-                }
-            }
-            //存储此次计算结果
-            entry.putLineIndex(IndexType.VOLUME_MA, volumeValues);
+            entry.putIndex(IndexType.CANDLE_MA, candleValues);
             //将倒数第二次的计算结果缓存
             if (i == z - 2) {
                 this.calculationCache.candleMA = candleMA.clone();
+            }
+        }
+    }
+
+    /**
+     * 计算成交量 MA
+     */
+    public void calculateVolumeMA(
+            @NonNull List<CandleEntry> data,
+            @NonNull IndexBuildConfig indicatorConfig,
+            @NonNull ValueFormatter formatter,
+            @NotNull ScaleEntry scale,
+            int startPosition
+    ) {
+        IndexConfigEntry volumeIndicatorTag = indicatorConfig.getIndexTags(IndexType.VOLUME_MA);
+        int volumeIndicatorCount = null == volumeIndicatorTag ? 0 : volumeIndicatorTag.getFlagEntries().length;
+        double[] volumeMA;
+        if (startPosition == 0) {
+            volumeMA = new double[volumeIndicatorCount];
+        } else {
+            volumeMA = null == calculationCache.volumeMA ? new double[volumeIndicatorCount] : calculationCache.volumeMA.clone();
+        }
+        for (int i = startPosition, z = data.size(); i < z; i++) {
+            CandleEntry entry = data.get(i);
+            ValueEntry[] volumeValues = new ValueEntry[volumeIndicatorCount];
+            for (int j = 0; j < volumeIndicatorCount; j++) {
+                volumeMA[j] += entry.getVolumeValue().value;
+                int flag = (int) volumeIndicatorTag.getFlagEntries()[j].getFlag();
+                int startIndex = flag - 1;
+                if (i > startIndex) {
+                    volumeMA[j] -= data.get(i - flag).getVolumeValue().value;
+                    volumeValues[j] = new ValueEntry(volumeMA[j] / flag).formatUnit(formatter, 2);
+                } else if (i == startIndex) {
+                    volumeValues[j] = new ValueEntry(volumeMA[j] / flag).formatUnit(formatter, 2);
+                }
+            }
+            entry.putIndex(IndexType.VOLUME_MA, volumeValues);
+            if (i == z - 2) {
                 this.calculationCache.volumeMA = volumeMA.clone();
             }
         }
@@ -106,15 +125,15 @@ public class CandleDataCalculate {
                 int flag = (int) indicatorTag.getFlagEntries()[j].getFlag();
                 int startIndex = flag - 1;
                 if (i > startIndex) {
-                    ema[j] = (entry.getClose().value - ema[j]) * (2d / (flag + 1)) + ema[j];
+                    ema[j] = (entry.getCloseValue().value - ema[j]) * (2d / (flag + 1)) + ema[j];
                     values[j] = new ValueEntry(ema[j]).formatFixed(formatter, scale.getQuoteScale());
                 } else if (i == startIndex) {
-                    ema[j] = entry.getClose().value;
+                    ema[j] = entry.getCloseValue().value;
                     values[j] = new ValueEntry(ema[j]).formatFixed(formatter, scale.getQuoteScale());
                 }
             }
             //存储此次计算结果
-            entry.putLineIndex(IndexType.EMA, values);
+            entry.putIndex(IndexType.EMA, values);
             //将倒数第二次的计算结果缓存
             if (i == z - 2) {
                 this.calculationCache.ema = ema.clone();
@@ -148,17 +167,17 @@ public class CandleDataCalculate {
         int position = n - 1;
         for (int i = startPosition, z = data.size(); i < z; i++) {
             CandleEntry entry = data.get(i);
-            bollMA += entry.getClose().value;
+            bollMA += entry.getCloseValue().value;
             if (i >= position) {
                 if (i > position) {
-                    bollMA -= data.get(i - n).getClose().value;
+                    bollMA -= data.get(i - n).getCloseValue().value;
                 }
                 //n日MA
                 double maValue = bollMA / n;
                 double md = 0;
                 for (int j = i - position; j <= i; j++) {
                     //n日
-                    double value = data.get(j).getClose().value - maValue;
+                    double value = data.get(j).getCloseValue().value - maValue;
                     md += value * value;
                 }
                 md = md / n;
@@ -171,7 +190,7 @@ public class CandleDataCalculate {
                 bollValues[1] = new ValueEntry(maValue).formatFixed(formatter, scale.getQuoteScale());
                 bollValues[2] = new ValueEntry(dn).formatFixed(formatter, scale.getQuoteScale());
                 //存储此次计算结果
-                entry.putLineIndex(IndexType.BOLL, bollValues);
+                entry.putIndex(IndexType.BOLL, bollValues);
             }
             //将倒数第二次的计算结果缓存
             if (i == z - 2) {
@@ -183,7 +202,7 @@ public class CandleDataCalculate {
     /**
      * 计算 SAR
      * SAR（i）= SAR（i-1）+（EP（i-1）- SAR（i-1））× AF（i）
-     * SAR(N,S,M),N为计算周期,S为步长,M为极值
+     * SAR(N,SELL,M),N为计算周期,S为步长,M为极值
      * SAR(0.02,0.02,0.2)表示计算4日抛物转向，步长为2%，极限值为20%
      *
      * @param data 数据集合
@@ -216,14 +235,14 @@ public class CandleDataCalculate {
         }
         for (int i = startPosition, z = data.size(); i < z; i++) {
             CandleEntry entry = data.get(i);
-            double high = entry.getHigh().value;
-            double low = entry.getLow().value;
+            double high = entry.getHighValue().value;
+            double low = entry.getLowValue().value;
             if (i == 0) {
                 // 用第2根K线的收盘来确定第1根的初始趋势，
                 // 再据此初始化第1根的 SAR/EP（否则第二根很容易出现明显偏差）
                 if (z >= 2) {
-                    double close0 = entry.getClose().value;
-                    double close1 = data.get(1).getClose().value;
+                    double close0 = entry.getCloseValue().value;
+                    double close1 = data.get(1).getCloseValue().value;
                     upTrend = close1 >= close0;
                     sar = upTrend ? low : high;
                     ep = upTrend ? high : low;
@@ -235,8 +254,8 @@ public class CandleDataCalculate {
                 af = start;
             } else {
                 CandleEntry prev = data.get(i - 1);
-                double prevHigh = prev.getHigh().value;
-                double prevLow = prev.getLow().value;
+                double prevHigh = prev.getHighValue().value;
+                double prevLow = prev.getLowValue().value;
                 double prevSAR = sar;
                 if (i == 1) {
                     // 第2根K线：使用递推公式计算 SAR
@@ -290,7 +309,7 @@ public class CandleDataCalculate {
                             // 反转时 SAR 设置为前一个 EP（上升趋势的最高点）
                             sar = ep;
                             // 应用下降趋势的边界限制：SAR 不能低于前两根 K 线的最高点
-                            double maxHigh = Math.max(prevHigh, data.get(i - 2).getHigh().value);
+                            double maxHigh = Math.max(prevHigh, data.get(i - 2).getHighValue().value);
                             sar = Math.max(sar, maxHigh);
                             // 设置新的 EP 为当前 bar 的最低点
                             ep = low;
@@ -302,7 +321,7 @@ public class CandleDataCalculate {
                                 af = Math.min(af + increment, max);
                             }
                             // 然后应用上升趋势的边界限制：SAR 不能高于前两根 K 线的最低点
-                            double minLow = Math.min(prevLow, data.get(i - 2).getLow().value);
+                            double minLow = Math.min(prevLow, data.get(i - 2).getLowValue().value);
                             sar = Math.min(sar, minLow);
                         }
                     } else {
@@ -314,7 +333,7 @@ public class CandleDataCalculate {
                             // 反转时 SAR 设置为前一个 EP（下降趋势的最低点）
                             sar = ep;
                             // 应用上升趋势的边界限制：SAR 不能高于前两根 K 线的最低点
-                            double minLow = Math.min(prevLow, data.get(i - 2).getLow().value);
+                            double minLow = Math.min(prevLow, data.get(i - 2).getLowValue().value);
                             sar = Math.min(sar, minLow);
                             // 设置新的 EP 为当前 bar 的最高点
                             ep = high;
@@ -326,7 +345,7 @@ public class CandleDataCalculate {
                                 af = Math.min(af + increment, max);
                             }
                             // 然后应用下降趋势的边界限制：SAR 不能低于前两根 K 线的最高点
-                            double maxHigh = Math.max(prevHigh, data.get(i - 2).getHigh().value);
+                            double maxHigh = Math.max(prevHigh, data.get(i - 2).getHighValue().value);
                             sar = Math.max(sar, maxHigh);
                         }
                     }
@@ -363,12 +382,12 @@ public class CandleDataCalculate {
         if (null == indicatorTag) return;
         for (int i = startPosition, z = data.size(); i < z; i++) {
             CandleEntry entry = data.get(i);
-            ValueEntry avlValue = new ValueEntry((entry.getOpen().value
-                    + entry.getHigh().value
-                    + entry.getLow().value
-                    + entry.getClose().value) / 4f)
+            ValueEntry avlValue = new ValueEntry((entry.getOpenValue().value
+                    + entry.getHighValue().value
+                    + entry.getLowValue().value
+                    + entry.getCloseValue().value) / 4f)
                     .formatFixed(formatter, scale.getQuoteScale());
-            entry.putLineIndex(IndexType.AVL, avlValue);
+            entry.putIndex(IndexType.AVL, avlValue);
         }
     }
 
@@ -409,11 +428,11 @@ public class CandleDataCalculate {
         for (int i = startPosition, z = data.size(); i < z; i++) {
             CandleEntry entry = data.get(i);
             if (i == 0) {
-                ema_s = entry.getClose().value;
-                ema_l = entry.getClose().value;
+                ema_s = entry.getCloseValue().value;
+                ema_l = entry.getCloseValue().value;
             } else {
-                ema_s = ((s - 1) * ema_s + 2 * entry.getClose().value) / (s + 1);
-                ema_l = ((l - 1) * ema_l + 2 * entry.getClose().value) / (l + 1);
+                ema_s = ((s - 1) * ema_s + 2 * entry.getCloseValue().value) / (s + 1);
+                ema_l = ((l - 1) * ema_l + 2 * entry.getCloseValue().value) / (l + 1);
             }
             //计算dif
             double dif = ema_s - ema_l;
@@ -469,8 +488,8 @@ public class CandleDataCalculate {
             ValueEntry[] values = new ValueEntry[indicatorCount];
             double Rmax = 0, RAbs = 0;
             if (i > 0) {
-                Rmax = Math.max(0, entry.getClose().value - data.get(i - 1).getClose().value);
-                RAbs = Math.abs(entry.getClose().value - data.get(i - 1).getClose().value);
+                Rmax = Math.max(0, entry.getCloseValue().value - data.get(i - 1).getCloseValue().value);
+                RAbs = Math.abs(entry.getCloseValue().value - data.get(i - 1).getCloseValue().value);
             }
             for (int j = 0; j < indicatorCount; j++) {
                 int flag = (int) indicatorTag.getFlagEntries()[j].getFlag();
@@ -481,7 +500,7 @@ public class CandleDataCalculate {
                     values[j] = new ValueEntry(value).formatFixed(formatter, scale.getQuoteScale());
                 }
             }
-            entry.putLineIndex(IndexType.RSI, values);
+            entry.putIndex(IndexType.RSI, values);
             //将倒数第二次的计算结果缓存
             if (i == z - 2) {
                 this.calculationCache.rsiABSEma = rsiABSEma.clone();
@@ -526,12 +545,12 @@ public class CandleDataCalculate {
             double max = Long.MIN_VALUE;
             double min = Long.MAX_VALUE;
             for (int index = startIndex; index <= i; index++) {
-                max = Math.max(max, data.get(index).getHigh().value);
-                min = Math.min(min, data.get(index).getLow().value);
+                max = Math.max(max, data.get(index).getHighValue().value);
+                min = Math.min(min, data.get(index).getLowValue().value);
             }
             double rsv = 0;
             if (max != min) {
-                rsv = 100d * (entry.getClose().value - min) / (max - min);
+                rsv = 100d * (entry.getCloseValue().value - min) / (max - min);
             }
             if (i == 0) {
                 k = 50;
@@ -546,7 +565,7 @@ public class CandleDataCalculate {
                 values[0] = new ValueEntry(k).formatFixed(formatter, scale.getQuoteScale());
                 values[1] = new ValueEntry(d).formatFixed(formatter, scale.getQuoteScale());
                 values[2] = new ValueEntry(j).formatFixed(formatter, scale.getQuoteScale());
-                entry.putLineIndex(IndexType.KDJ, values);
+                entry.putIndex(IndexType.KDJ, values);
             }
             //将倒数第二次的计算结果缓存
             if (i == z - 2) {
@@ -580,16 +599,16 @@ public class CandleDataCalculate {
                 double max = Long.MIN_VALUE;
                 double min = Long.MAX_VALUE;
                 for (int index = i - startIndex; index <= i; index++) {
-                    max = Math.max(max, data.get(index).getHigh().value);
-                    min = Math.min(min, data.get(index).getLow().value);
+                    max = Math.max(max, data.get(index).getHighValue().value);
+                    min = Math.min(min, data.get(index).getLowValue().value);
                 }
                 double value = 0;
                 if (max != min) {
-                    value = 100d * (max - entry.getClose().value) / (max - min);
+                    value = 100d * (max - entry.getCloseValue().value) / (max - min);
                 }
                 values[j] = new ValueEntry(value).formatFixed(formatter, scale.getQuoteScale());
             }
-            entry.putLineIndex(IndexType.WR, values);
+            entry.putIndex(IndexType.WR, values);
         }
     }
 

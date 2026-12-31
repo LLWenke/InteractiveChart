@@ -4,68 +4,63 @@ import android.graphics.Matrix;
 import android.graphics.RectF;
 
 import com.wk.chart.drawing.base.AbsDrawing;
+import com.wk.chart.drawing.base.TagDrawing;
 import com.wk.chart.entry.AbsEntry;
 import com.wk.chart.entry.ValueEntry;
 import com.wk.chart.enumeration.ClickDrawingID;
-import com.wk.chart.enumeration.IndexType;
 import com.wk.chart.enumeration.ModuleGroup;
 import com.wk.chart.interfaces.IDrawingClickListener;
 import com.wk.chart.render.AbsRender;
 
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashSet;
 
 /**
  * <p>组件base类</p>
  */
 
 public abstract class AbsModule<T extends AbsEntry> {
-    private final Matrix matrix = new Matrix(); // 把值映射到屏幕像素的矩阵
+    /** 独立分区或叠层共享的坐标体系。 */
+    protected final ChartViewport viewport;
+    /** 只有创建分区的模块负责写入坐标。 */
+    private final boolean overlay;
 
     private final ArrayList<AbsDrawing<AbsRender<?, ?>, AbsModule<?>>> drawingList = new ArrayList<>();
 
-    protected final ValueEntry maxEntry = new ValueEntry(-Double.MIN_VALUE); //最大值
+    protected final ValueEntry maxEntry = new ValueEntry(-Double.MAX_VALUE); //最大值
 
     protected final ValueEntry minEntry = new ValueEntry(Double.MAX_VALUE); //最小值
-
-    private final RectF rect = new RectF();
 
     protected final float[] drawingMargin; //边距[left, top, right, bottom]
 
     protected final float[] drawingNonOverlapMargin; //非重叠边距[left, top, right, bottom]
 
-    protected float[] rectBuffer;//数据点的矩形坐标点
-
     private boolean enable = false;//模块状态
 
-    private HashSet<Integer> attachIndexSet;//附加指标集
-    @IndexType
-    private final int moduleIndexType;//模型指标类型
     @ModuleGroup
-    private int moduleGroup;//模型分组
+    private final int moduleGroup;//模型分组
 
-    private ValueEntry maxY;// Y 轴上指标的最大值
+    protected ValueEntry maxY;// Y 轴上指标的最大值
 
-    private ValueEntry minY;// Y 轴上指标的最小值
+    protected ValueEntry minY;// Y 轴上指标的最小值
 
-    private ValueEntry maxX;// X 轴上指标的最大值
+    protected ValueEntry maxX;// X 轴上指标的最大值
 
-    private ValueEntry minX;// X 轴上指标的最小值
+    protected ValueEntry minX;// X 轴上指标的最小值
 
-    private final float xScale = 0;// X 轴缩放因子
+    protected float xScale = 0;// X 轴缩放因子
 
-    private final float yScale = 0.04f;// Y 轴缩放因子
+    protected float yScale = 0.04f;// Y 轴缩放因子
 
-    private float xCorrectedValue, yCorrectedValue;// X,Y 轴校正值（这里多用于line的宽度修正）
-    private float xOffset, yOffset;// X,Y 轴实际偏移数值（用于修正折线偏移后被影响的数值）
-    private float width = 0f, height = 0f;// 宽，高
+    protected AbsModule(@ModuleGroup int moduleGroupType) {
+        this(moduleGroupType, null);
+    }
 
-    protected AbsModule(@ModuleGroup int moduleGroupType, @IndexType int moduleIndexType) {
+    /** 叠层复用已有分区，其余模块独立创建坐标体系。 */
+    protected AbsModule(@ModuleGroup int moduleGroupType, ChartViewport shared) {
+        this.overlay = shared != null;
+        this.viewport = overlay ? shared : new ChartViewport(moduleGroupType);
         this.moduleGroup = moduleGroupType;
-        this.moduleIndexType = moduleIndexType;
-        this.attachIndexSet = new HashSet<>();
-        this.rectBuffer = new float[8];
         this.drawingMargin = new float[4];
         this.drawingNonOverlapMargin = new float[4];
         this.maxY = maxEntry;
@@ -77,8 +72,9 @@ public abstract class AbsModule<T extends AbsEntry> {
     public abstract void computeMinMax(T entry);
 
     public void onSizeChanged(float width, float height) {
-        this.width = width;
-        this.height = height;
+        if (isOverlay()) return;
+        viewport.width = width;
+        viewport.height = height;
     }
 
     public void resetMinMax() {
@@ -88,20 +84,30 @@ public abstract class AbsModule<T extends AbsEntry> {
         this.minY = minEntry;
     }
 
+    /** 获取当前分区，供装配叠层时共享。 */
+    public final ChartViewport getViewport() {
+        return viewport;
+    }
+
+    /** 共享分区的叠层不参与测量和矩阵计算。 */
+    public final boolean isOverlay() {
+        return overlay;
+    }
+
     public Matrix getMatrix() {
-        return matrix;
+        return viewport.matrix;
     }
 
     public RectF getRect() {
-        return rect;
+        return viewport.rect;
     }
 
     public void setRect(float left, float top, float right, float bottom) {
-        rect.set(left, top, right, bottom);
+        if (!isOverlay()) viewport.rect.set(left, top, right, bottom);
     }
 
     public void setRect(RectF rect) {
-        this.rect.set(rect);
+        if (!isOverlay()) viewport.rect.set(rect);
     }
 
     /**
@@ -121,7 +127,9 @@ public abstract class AbsModule<T extends AbsEntry> {
      * @param render 渲染工厂
      */
     public void initDrawing(AbsRender<?, ?> render) {
+        boolean tagHost = this instanceof TagModule;
         for (AbsDrawing<AbsRender<?, ?>, AbsModule<?>> drawing : getDrawingList()) {
+            if (!tagHost && TagDrawing.class.isInstance(drawing)) continue;
             if (!drawing.isInit()) {
                 drawing.onInit(render, this);
             }
@@ -189,31 +197,6 @@ public abstract class AbsModule<T extends AbsEntry> {
         return enable;
     }
 
-    public void setAttachIndexSet(HashSet<Integer> attachIndexSet) {
-        this.attachIndexSet = null == attachIndexSet ? new HashSet<>() : attachIndexSet;
-    }
-
-    public HashSet<Integer> getAttachIndexSet() {
-        return attachIndexSet;
-    }
-
-    public void addAttachIndex(@IndexType int attachIndexType) {
-        this.attachIndexSet.add(attachIndexType);
-    }
-
-    public void removeAttachIndex(@IndexType int attachIndexType) {
-        this.attachIndexSet.remove(attachIndexType);
-    }
-
-    public boolean canRender(@IndexType int indexType) {
-        return moduleIndexType == indexType || attachIndexSet.contains(indexType);
-    }
-
-    @IndexType
-    public int getModuleIndexType() {
-        return moduleIndexType;
-    }
-
     @ModuleGroup
     public int getModuleGroup() {
         return moduleGroup;
@@ -221,6 +204,14 @@ public abstract class AbsModule<T extends AbsEntry> {
 
     public void setEnable(boolean enable) {
         this.enable = enable;
+    }
+
+    public void setXScale(float xScale) {
+        this.xScale = xScale;
+    }
+
+    public void setYScale(float yScale) {
+        this.yScale = yScale;
     }
 
     public ValueEntry getMaxY() {
@@ -263,54 +254,28 @@ public abstract class AbsModule<T extends AbsEntry> {
         }
     }
 
-    public float getYScale() {
-        return yScale;
+    public float getIncrementMinX() {
+        return (float) (minX.value - (maxX.value - minX.value) * xScale);
     }
 
-    public float getXScale() {
-        return xScale;
+    public float getIncrementMaxX() {
+        return (float) (maxX.value + (maxX.value - minX.value) * xScale);
     }
 
-    public float getDeltaX() {
-        return (float) (maxX.value - minX.value);
+    public float getIncrementMinY() {
+        return (float) (minY.value - (maxY.value - minY.value) * yScale);
     }
 
-    public float getDeltaY() {
-        return (float) (maxY.value - minY.value);
-    }
-
-    public float getXCorrectedValue() {
-        return xCorrectedValue;
-    }
-
-    public void setXCorrectedValue(float xCorrectedValue, float multiple) {
-        this.xCorrectedValue = xCorrectedValue * multiple;
-        this.xOffset = xCorrectedValue / 2f;
-    }
-
-    public float getYCorrectedValue() {
-        return yCorrectedValue;
-    }
-
-    public void setYCorrectedValue(float yCorrectedValue, float multiple) {
-        this.yCorrectedValue = yCorrectedValue * multiple;
-        this.yOffset = yCorrectedValue / 2f;
-    }
-
-    public float getXOffset() {
-        return xOffset;
-    }
-
-    public float getYOffset() {
-        return yOffset;
+    public float getIncrementMaxY() {
+        return (float) (maxY.value + (maxY.value - minY.value) * yScale);
     }
 
     public float getWidth() {
-        return width;
+        return viewport.width;
     }
 
     public float getHeight() {
-        return height;
+        return viewport.height;
     }
 
     public float[] getDrawingMargin() {
@@ -319,10 +284,6 @@ public abstract class AbsModule<T extends AbsEntry> {
 
     public float[] getDrawingNonOverlapMargin() {
         return drawingNonOverlapMargin;
-    }
-
-    public float[] getPointRect(AbsRender<?, ?> render, T entry, int current) {
-        return rectBuffer;
     }
 
     /**
@@ -342,15 +303,21 @@ public abstract class AbsModule<T extends AbsEntry> {
      * @return (返回响应事件的元素ID)
      */
     public int onClick(float x, float y) {
+        AbsDrawing<?, ?> drawing = findClickDrawing(x, y);
+        return drawing == null ? ClickDrawingID.ID_NONE : drawing.getId();
+    }
+
+    public AbsDrawing<?, ?> findClickDrawing(float x, float y) {
         if (!isEnable() || !getRect().contains(x, y)) {
-            return ClickDrawingID.ID_NONE;
+            return null;
         }
-        for (AbsDrawing<AbsRender<?, ?>, AbsModule<?>> drawing : getDrawingList()) {
-            if (drawing instanceof IDrawingClickListener && ((IDrawingClickListener) drawing).onDrawingClick(x, y)) {
-                return drawing.getId();
+        for (int i = 0; i < drawingList.size(); i++) {
+            AbsDrawing<?, ?> drawing = drawingList.get(i);
+            if (drawing instanceof IDrawingClickListener listener && listener.onDrawingClick(x, y)) {
+                return drawing;
             }
         }
-        return ClickDrawingID.ID_NONE;
+        return null;
     }
 
 }

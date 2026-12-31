@@ -5,8 +5,13 @@ import android.annotation.SuppressLint;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Rect;
+import android.graphics.RectF;
 import android.text.TextPaint;
 import android.text.TextUtils;
+
+import com.wk.chart.interfaces.DrawingOutlineProvider;
+
+import static com.wk.chart.interfaces.DrawingOutlineProvider.drawOrVisitText;
 
 import com.wk.chart.compat.Utils;
 import com.wk.chart.compat.attribute.CandleAttribute;
@@ -16,7 +21,7 @@ import com.wk.chart.entry.IndexConfigEntry;
 import com.wk.chart.entry.ValueEntry;
 import com.wk.chart.enumeration.IndexType;
 import com.wk.chart.enumeration.PositionType;
-import com.wk.chart.module.AbsModule;
+import com.wk.chart.module.IndexModule;
 import com.wk.chart.render.CandleRender;
 
 
@@ -24,11 +29,12 @@ import com.wk.chart.render.CandleRender;
  * <p>指标文字标签组件</p>
  */
 
-public class IndexLabelDrawing extends IndexDrawing<CandleRender, AbsModule<?>> {
+public class IndexLabelDrawing extends IndexDrawing<CandleRender, IndexModule<?>> implements DrawingOutlineProvider {
     private static final String TAG = "IndexLabelDrawing";
     private CandleAttribute attribute;//配置文件
     private TextPaint[] labelPaints; // 标签画笔
     private final Rect rect = new Rect(); //用于测量文字的实际占用区域
+    private final Rect textBounds = new Rect();
     private TextPaint tagPaint;//tips画笔
     private IndexConfigEntry tagEntry;//指标配置
     private float x, y, lineHeight;
@@ -39,7 +45,7 @@ public class IndexLabelDrawing extends IndexDrawing<CandleRender, AbsModule<?>> 
     }
 
     @Override
-    public void onInit(CandleRender render, AbsModule<?> chartModule) {
+    public void onInit(CandleRender render, IndexModule<?> chartModule) {
         super.onInit(render, chartModule);
         attribute = render.getAttribute();
         //tips画笔初始化
@@ -79,7 +85,7 @@ public class IndexLabelDrawing extends IndexDrawing<CandleRender, AbsModule<?>> 
         if (null == entry || null == labelPaints) {
             return margin;
         }
-        ValueEntry[] values = getIndexValue(entry);
+        ValueEntry[] values = entry.getIndex(indexType);
         if (null == values) {
             return margin;
         }
@@ -122,27 +128,36 @@ public class IndexLabelDrawing extends IndexDrawing<CandleRender, AbsModule<?>> 
     @SuppressLint("SwitchIntDef")
     @Override
     public void onDraw(Canvas canvas, int begin, int end, float[] extremum) {
+        drawLabels(canvas, null, null, begin, end);
+    }
+
+    @Override
+    public boolean visitGeometry(RectF area, Visitor visitor) {
+        return !hasGeometryInputs() || drawLabels(null, area, visitor, render.getBegin(), render.getEnd());
+    }
+
+    private boolean drawLabels(Canvas canvas, RectF area, Visitor visitor, int begin, int end) {
         if (null == labelPaints || null == tagEntry) {
-            return;
+            return true;
         }
         CandleEntry entry;
-        if (render.isHighlight()) {
-            entry = render.getAdapter().getItem(render.getAdapter().getHighlightIndex());
+        if (render.hasHighlightEntry()) {
+            entry = render.getAdapter().getItem(render.getHighlightIndex());
         } else if (attribute.indexDefaultShowLastItemInfo) {
             entry = render.getAdapter().getItem(render.getAdapter().getLastPosition());
         } else {
-            return;
+            return true;
         }
-        ValueEntry[] values = getIndexValue(entry);
+        ValueEntry[] values = entry.getIndex(indexType);
         float currentX = x;
         float currentY = y;
         String tag = getTag(tagEntry.getTagText(), entry);
         if (!TextUtils.isEmpty(tag)) {
-            canvas.drawText(getTag(tagEntry.getTagText(), entry), currentX, currentY, tagPaint);
+            if (!drawOrVisitText(canvas, area, visitor, null, tag, currentX, currentY, tagPaint, textBounds)) return false;
             currentX += (tagPaint.measureText(tag) + attribute.indexTextInterval);
         }
         if (null == values) {
-            return;
+            return true;
         }
         int count = Math.min(values.length, labelPaints.length);
         for (int i = 0; i < count; i++) {
@@ -151,7 +166,7 @@ public class IndexLabelDrawing extends IndexDrawing<CandleRender, AbsModule<?>> 
                 continue;
             }
             String label = tagEntry.getFlagEntries()[i].getNameText().concat(value.valueFormat);
-            canvas.drawText(label, currentX, currentY, labelPaints[i]);
+            if (!drawOrVisitText(canvas, area, visitor, null, label, currentX, currentY, labelPaints[i], textBounds)) return false;
             if ((attribute.indexLabelPosition & PositionType.END) != 0) {
                 int z = labelPaints.length - 1 - i;
                 currentX -= (labelPaints[z].measureText(label) + attribute.indexTextInterval);
@@ -163,6 +178,7 @@ public class IndexLabelDrawing extends IndexDrawing<CandleRender, AbsModule<?>> 
                 currentY += (lineHeight + attribute.indexTextMarginVertical);
             }
         }
+        return true;
     }
 
     @Override
@@ -193,18 +209,9 @@ public class IndexLabelDrawing extends IndexDrawing<CandleRender, AbsModule<?>> 
 
     private String getTag(String tag, CandleEntry entry) {
         if (indexType == IndexType.VOLUME_MA) {
-            return tag.concat(entry.getVolume().valueFormat);
+            return tag.concat(entry.getVolumeValue().valueFormat);
         } else {
             return tag;
-        }
-    }
-
-    private ValueEntry[] getIndexValue(CandleEntry entry) {
-        int type = indexType;
-        if (type == IndexType.MACD || type == IndexType.SAR) {
-            return entry.getIndex(type);
-        } else {
-            return entry.getLineIndex(type);
         }
     }
 

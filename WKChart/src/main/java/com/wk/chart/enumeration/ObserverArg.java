@@ -18,7 +18,9 @@ public enum ObserverArg {
 
     ATTR_UPDATE(6),//配置属性更新
 
-    FORMAT_UPDATE(7);//格式更新
+    FORMAT_UPDATE(7),//格式更新
+
+    CONFIG_UPDATE(8);//指标参数重算，保留当前浏览位置
 
     ObserverArg(int nativeInt) {
         this.nativeInt = nativeInt;

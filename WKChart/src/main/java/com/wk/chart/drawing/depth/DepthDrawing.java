@@ -6,12 +6,15 @@ import android.graphics.Canvas;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.RectF;
 import android.graphics.Shader;
 
 import com.wk.chart.adapter.DepthAdapter;
 import com.wk.chart.compat.Utils;
 import com.wk.chart.compat.attribute.DepthAttribute;
 import com.wk.chart.drawing.base.IndexDrawing;
+import com.wk.chart.drawing.base.PathGeometry;
+import com.wk.chart.interfaces.DrawingOutlineProvider;
 import com.wk.chart.entry.DepthEntry;
 import com.wk.chart.enumeration.IndexType;
 import com.wk.chart.module.DepthModule;
@@ -21,7 +24,7 @@ import com.wk.chart.render.DepthRender;
  * <p>深度图组件</p>
  */
 
-public class DepthDrawing extends IndexDrawing<DepthRender, DepthModule> {
+public class DepthDrawing extends IndexDrawing<DepthRender, DepthModule> implements DrawingOutlineProvider {
     private static final String TAG = "DepthDrawing";
     private DepthAttribute attribute;//配置文件
     // 买单折线画笔(绘制path 尽量不开抗锯齿)
@@ -36,8 +39,8 @@ public class DepthDrawing extends IndexDrawing<DepthRender, DepthModule> {
     private final Path bidPath = new Path();
     // 卖单绘制路径
     private final Path askPath = new Path();
-    // 绘制路径
-    private Path path;
+    private PathGeometry geometry;
+    private Path queryPath;
     // 路径位置信息
     private final float[] pathPts = new float[2];
     // 当前entry的类型
@@ -66,50 +69,79 @@ public class DepthDrawing extends IndexDrawing<DepthRender, DepthModule> {
     }
 
     @Override
+    public void readyComputation(Canvas canvas, int begin, int end, float[] extremum) {
+        previousType = -1;
+    }
+
+    @Override
     public void onComputation(int begin, int end, int current, float[] extremum) {
-        float x0, x1;
         DepthEntry entry = render.getAdapter().getItem(current);
+        int type = entry.getType();
+        appendStep(type == DepthAdapter.BID ? bidPath : askPath, entry, current, end,
+                type != previousType, render.isHighlight());
+        previousType = type;
+    }
+
+    private void appendStep(Path path, DepthEntry entry, int current, int end, boolean first, boolean highlight) {
+        int type = entry.getType();
+        float xOffset = type == DepthAdapter.BID ? -offset : offset;
         pathPts[0] = (float) entry.getPrice().value;
         pathPts[1] = (float) entry.getTotalAmount().value;
-        //计算数据点
-        if (previousType != entry.getType()) {
-            previousType = entry.getType();
-            path = previousType == DepthAdapter.BID ? bidPath : askPath;
-            offset = -offset;
-            render.mapPoints(chartModule.getMatrix(), pathPts, offset, 0);
-            path.moveTo(pathPts[0], viewRect.bottom);
-        } else {
-            render.mapPoints(chartModule.getMatrix(), pathPts, offset, 0);
-        }
-        path.lineTo(pathPts[0], pathPts[1]);
-        //高亮点查找范围
-        x0 = pathPts[0];
-        //计算补位点
+        render.mapPoints(chartModule.getMatrix(), pathPts, xOffset, 0);
+        float x0 = pathPts[0];
+        if (first) path.moveTo(x0, viewRect.bottom);
+        path.lineTo(x0, pathPts[1]);
+
+        float x1 = right;
         if (current + 1 < end) {
-            //获取补位点信息
-            DepthEntry fillEntry = render.getAdapter().getItem(current + 1);
-            if (previousType == fillEntry.getType()) {
-                pathPts[0] = (float) fillEntry.getPrice().value;
+            DepthEntry next = render.getAdapter().getItem(current + 1);
+            if (next.getType() == type) {
+                pathPts[0] = (float) next.getPrice().value;
                 pathPts[1] = (float) entry.getTotalAmount().value;
-                render.mapPoints(chartModule.getMatrix(), pathPts, offset, 0);
-                path.lineTo(pathPts[0], pathPts[1]);
+                render.mapPoints(chartModule.getMatrix(), pathPts, xOffset, 0);
                 x1 = pathPts[0];
-            } else {
-                path.lineTo(left, pathPts[1]);
-                path.lineTo(left, viewRect.bottom);
-                x1 = left;
+                path.lineTo(x1, pathPts[1]);
+                if (highlight) render.resolveHighlightSegment(current, x0, x1, pathPts[1]);
+                return;
             }
-        } else {
-            path.lineTo(right, pathPts[1]);
-            path.lineTo(right, viewRect.bottom);
-            x1 = right;
+            x1 = left;
         }
-        // 计算高亮坐标
-        if (render.isHighlight() && previousType == DepthAdapter.BID ?
-                (render.getHighlightPoint()[0] >= x1 && render.getHighlightPoint()[0] <= x0)
-                : (render.getHighlightPoint()[0] >= x0 && render.getHighlightPoint()[0] <= x1)) {
-            render.getHighlightPoint()[1] = pathPts[1];
-            render.getAdapter().setHighlightIndex(current);
+        path.lineTo(x1, pathPts[1]);
+        path.lineTo(x1, viewRect.bottom);
+        if (highlight) render.resolveHighlightSegment(current, x0, x1, pathPts[1]);
+    }
+
+    @Override
+    public boolean visitGeometry(RectF area, Visitor visitor) {
+        if (!hasGeometryInputs() || viewRect.isEmpty()
+                || (area != null && (area.isEmpty() || !RectF.intersects(viewRect, area)))) return true;
+        if (geometry == null) {
+            geometry = new PathGeometry();
+            queryPath = new Path();
+        }
+        if (geometry.isVisiting()) return true;
+        return visitSide(DepthAdapter.BID, bidPolylinePaint, area, visitor)
+                && visitSide(DepthAdapter.ASK, askPolylinePaint, area, visitor);
+    }
+
+    private boolean visitSide(int side, Paint stroke, RectF area, Visitor visitor) {
+        buildSide(side);
+        return geometry.visit(queryPath, stroke, viewRect, area, visitor)
+                && geometry.visit(queryPath, null, viewRect, area, visitor);
+    }
+
+    private void buildSide(int side) {
+        queryPath.rewind();
+        boolean first = true;
+        int end = render.getEnd();
+        for (int i = render.getBegin(); i < end; i++) {
+            DepthEntry entry = render.getAdapter().getItem(i);
+            if (entry.getType() == side) {
+                appendStep(queryPath, entry, i, end, first, false);
+                first = false;
+            } else {
+                first = true;
+            }
         }
     }
 

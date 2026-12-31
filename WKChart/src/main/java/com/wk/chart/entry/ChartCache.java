@@ -38,10 +38,26 @@ public class ChartCache implements Serializable {
     public static class TypeEntry implements Serializable {
         private @IndexType int moduleIndexType;
         private HashSet<Integer> attachTypeSet;
+        private String layerKey;
+        private boolean layerEnabled;
 
         public TypeEntry(@IndexType int moduleIndexType, HashSet<Integer> attachTypeSet) {
             this.moduleIndexType = moduleIndexType;
             this.attachTypeSet = attachTypeSet;
+        }
+
+        public TypeEntry(String layerKey, boolean layerEnabled, HashSet<Integer> attachTypeSet) {
+            this(IndexType.NONE, attachTypeSet);
+            this.layerKey = layerKey;
+            this.layerEnabled = layerEnabled;
+        }
+
+        public String getLayerKey() {
+            return layerKey;
+        }
+
+        public boolean isLayerEnabled() {
+            return layerEnabled;
         }
 
         @IndexType

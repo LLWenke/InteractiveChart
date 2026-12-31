@@ -12,7 +12,7 @@ import java.util.Objects;
 
 /**
  * 值格式化工具类
- * - 支持大数单位 K/M/B
+ * - 支持大数单位 K/M/BUY
  * - 支持千分号
  */
 public class ValueFormatter {
@@ -23,7 +23,7 @@ public class ValueFormatter {
     private final BigDecimal BILLION = new BigDecimal("1000000000");
     private final BigDecimal TRILLION = new BigDecimal("1000000000000");
     private final BigDecimal[] VALUES = {THOUSAND, MILLION, BILLION, TRILLION};
-    private final String[] UNITS = {"K", "M", "B", "T"};
+    private final String[] UNITS = {"K", "M", "BUY", "T"};
 
     /**
      * 获取格式化器

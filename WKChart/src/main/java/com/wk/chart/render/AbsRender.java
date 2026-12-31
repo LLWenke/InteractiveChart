@@ -14,15 +14,18 @@ import com.wk.chart.compat.attribute.BaseAttribute;
 import com.wk.chart.compat.config.AbsBuildConfig;
 import com.wk.chart.drawing.base.AbsDrawing;
 import com.wk.chart.drawing.base.IndexDrawing;
+import com.wk.chart.drawing.base.TagDrawing;
 import com.wk.chart.entry.AbsEntry;
 import com.wk.chart.enumeration.ClickDrawingID;
-import com.wk.chart.enumeration.IndexType;
 import com.wk.chart.enumeration.ModuleGroup;
 import com.wk.chart.module.AbsModule;
+import com.wk.chart.module.IndexModule;
+import com.wk.chart.module.TagModule;
 
 import org.jetbrains.annotations.NotNull;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -32,7 +35,6 @@ import java.util.Map;
  */
 
 public abstract class AbsRender<T extends AbsAdapter<? extends AbsEntry, ? extends AbsBuildConfig>, A extends BaseAttribute> {
-    private static final String TAG = "AbsRender";
     private final MeasureUtils measureUtils;//计算工具类
     private final LinkedHashMap<Integer, List<AbsModule<AbsEntry>>> chartModules; //图表指标列表
     protected final Matrix matrixTouch = new Matrix(); // 缩放和平移矩阵
@@ -41,14 +43,15 @@ public abstract class AbsRender<T extends AbsAdapter<? extends AbsEntry, ? exten
     private final float[] points = new float[2];//储存某个点的坐标系信息
     private final float[] touchPts = new float[2];//存储交互位置
     private final float[] touchValues = new float[9]; // 存储缩放和平移信息
-    private final float[] extremum = new float[4];//极值[x0, y0, x1, y1]
     private final float[] highlightPoint = new float[2];//长按位置
     protected final RectF viewRect; // 整个的视图区域
     protected final A attribute; // 配置信息
     protected T adapter; // 数据适配器
     protected AbsModule<AbsEntry> mainModule;//主图模块
     protected AbsModule<AbsEntry> focusModule;//焦点图表模型
-    private boolean highlight = false;//长按事件状态
+    private boolean highlight = false;//是否正在请求高亮
+    private float highlightTouchX, highlightTouchY;//原始触点，独立于吸附后的坐标
+    private int highlightIndex = -1;
     private boolean firstLoad = true;//首次加载
     private boolean isProrate = true;//是否按比例计算module大小
     private float minScrollOffset = 0; // 最小滚动量
@@ -61,6 +64,17 @@ public abstract class AbsRender<T extends AbsAdapter<? extends AbsEntry, ? exten
     public float pointsSpace;//数据点间隔
     protected int begin;//开始位置索引
     protected int end;//结束位置索引
+
+    /** 图表实例标识，分区校验时复用。 */
+    private final Object renderKey = new Object();
+    /** 当前渲染帧序号。 */
+    private long frameId;
+    private boolean frameDrawn;
+    private boolean hitFrameDrawn;
+    private long hitRevision;
+    private AbsDrawing<?, ?>[] placementOrder;
+    /** 布局分区的矩阵已就绪，允许绘制前查询轮廓。 */
+    private boolean matricesReady;
 
     protected AbsRender(A attribute, RectF viewRect) {
         this.attribute = attribute;
@@ -89,6 +103,10 @@ public abstract class AbsRender<T extends AbsAdapter<? extends AbsEntry, ? exten
      * 设置数据适配器
      */
     public void setAdapter(@NonNull T adapter) {
+        if (this.adapter != adapter) {
+            invalidateFrameGeometry();
+            clearHighlight();
+        }
         this.adapter = adapter;
     }
 
@@ -103,17 +121,13 @@ public abstract class AbsRender<T extends AbsAdapter<? extends AbsEntry, ? exten
      * 根据位置获取长按区域内的信息
      */
     public void onHighlight(float x, float y) {
-        if (adapter.getCount() == 0) {
+        if (!isReady()) {
             return;
         }
-        resetFocusModule(x, y);
-        RectF rect = focusModule.getRect();
-        x = Math.max(x, rect.left);
-        x = Math.min(x, rect.right);
-        y = Math.max(y, rect.top);
-        y = Math.min(y, rect.bottom);
-        highlightPoint[0] = x;
-        highlightPoint[1] = y;
+        invalidateFrameGeometry();
+        highlightTouchX = x;
+        highlightTouchY = y;
+        highlightIndex = -1;
         highlight = true;
     }
 
@@ -121,7 +135,13 @@ public abstract class AbsRender<T extends AbsAdapter<? extends AbsEntry, ? exten
      * 长按事件取消
      */
     public void onCancelHighlight() {
+        if (highlight) invalidateFrameGeometry();
+        clearHighlight();
+    }
+
+    private void clearHighlight() {
         highlight = false;
+        highlightIndex = -1;
         highlightPoint[0] = -1;
         highlightPoint[1] = -1;
     }
@@ -131,6 +151,20 @@ public abstract class AbsRender<T extends AbsAdapter<? extends AbsEntry, ? exten
      */
     public boolean isHighlight() {
         return highlight;
+    }
+
+    public final int getHighlightIndex() {
+        return highlightIndex;
+    }
+
+    public final boolean hasHighlightEntry() {
+        return highlightIndex >= 0;
+    }
+
+    protected final void setResolvedHighlight(int index, float x, float y) {
+        highlightIndex = index;
+        highlightPoint[0] = x;
+        highlightPoint[1] = y;
     }
 
     /**
@@ -222,6 +256,7 @@ public abstract class AbsRender<T extends AbsAdapter<? extends AbsEntry, ? exten
      * @return true:高度相符 false：高度不符
      */
     public boolean onModuleInit() {
+        invalidateFrameGeometry();
         if (null == adapter) return true;
         float viewWidth = viewRect.width();
         float viewHeight = viewRect.height();
@@ -229,9 +264,6 @@ public abstract class AbsRender<T extends AbsAdapter<? extends AbsEntry, ? exten
         measureModuleSize();
         if (isProrate) return true;
         int measureHeight = measureViewHeight();
-//        if (this instanceof CandleRender) {
-//            Log.e(TAG, "计算高度：" + measureHeight + "    view高度：" + (int) viewHeight);
-//        }
         return (int) viewHeight == measureHeight;
     }
 
@@ -239,6 +271,8 @@ public abstract class AbsRender<T extends AbsAdapter<? extends AbsEntry, ? exten
      * 当ViewRect发生改变时，修改viewRectChange状态，用于重新定位和更新所需参数
      */
     public void onViewInit() {
+        invalidateFrameGeometry();
+        highlightIndex = -1;
         initBasicsAttr();
         layoutModule();
         if (isReady()) {
@@ -275,6 +309,8 @@ public abstract class AbsRender<T extends AbsAdapter<? extends AbsEntry, ? exten
      * 布局组件
      */
     protected void layoutModule() {
+        mainModule = null;
+        focusModule = null;
         float left = viewRect.left, top = viewRect.top, maxMarginLeft = 0f;
         //浮动模块布局
         List<AbsModule<AbsEntry>> viewModules = chartModules.get(ModuleGroup.FLOAT);
@@ -289,7 +325,7 @@ public abstract class AbsRender<T extends AbsAdapter<? extends AbsEntry, ? exten
         }
         //指标模块Left位置计算
         for (Map.Entry<Integer, List<AbsModule<AbsEntry>>> item : chartModules.entrySet()) {
-            if (item.getKey() == ModuleGroup.FLOAT) continue;
+            if (item.getKey() == ModuleGroup.FLOAT || item.getKey() == ModuleGroup.TAG) continue;
             for (AbsModule<AbsEntry> module : item.getValue()) {
                 if (!module.isEnable()) continue;
                 float[] margin = module.getDrawingMargin();
@@ -299,7 +335,7 @@ public abstract class AbsRender<T extends AbsAdapter<? extends AbsEntry, ? exten
         left += maxMarginLeft;
         //指标模块布局
         for (Map.Entry<Integer, List<AbsModule<AbsEntry>>> item : chartModules.entrySet()) {
-            if (item.getKey() == ModuleGroup.FLOAT) continue;
+            if (item.getKey() == ModuleGroup.FLOAT || item.getKey() == ModuleGroup.TAG) continue;
             for (AbsModule<AbsEntry> module : item.getValue()) {
                 if (!module.isEnable()) continue;
                 //更新主图模块
@@ -319,6 +355,7 @@ public abstract class AbsRender<T extends AbsAdapter<? extends AbsEntry, ? exten
      * 初始化图表
      */
     public void resetChart() {
+        invalidateFrameGeometry();
         firstLoad = true;
         cacheCurrentTransX = 0;
         cacheMaxScrollOffset = 0;
@@ -385,6 +422,7 @@ public abstract class AbsRender<T extends AbsAdapter<? extends AbsEntry, ? exten
      * @param dx 变化量
      */
     public void updateCurrentTransX(float dx) {
+        invalidateFrameGeometry();
         matrixTouch.getValues(touchValues);
         touchValues[Matrix.MTRANS_X] -= dx;
         matrixTouch.setValues(touchValues);
@@ -433,11 +471,11 @@ public abstract class AbsRender<T extends AbsAdapter<? extends AbsEntry, ? exten
      * @param dx 变化量
      */
     public void scroll(float dx) {
+        invalidateFrameGeometry();
         overScrollOffset = 0;
         matrixTouch.getValues(touchValues);
         float translate = touchValues[Matrix.MTRANS_X] - dx;
-        touchValues[Matrix.MTRANS_X] = translate > minScrollOffset
-                ? minScrollOffset : Math.max(translate, -maxScrollOffset);
+        touchValues[Matrix.MTRANS_X] = translate > minScrollOffset ? minScrollOffset : Math.max(translate, -maxScrollOffset);
         matrixTouch.setValues(touchValues);
     }
 
@@ -451,6 +489,7 @@ public abstract class AbsRender<T extends AbsAdapter<? extends AbsEntry, ? exten
      * @param y            在点(x, y)上缩放。由于 K 线图只会进行水平滚动，因此 y 值被忽略
      */
     protected void zoom(@NotNull Matrix matrix, RectF contentRect, float visibleCount, float x, float y) {
+        invalidateFrameGeometry();
         int dataSize = adapter.getCount();
         float scaleX = dataSize / visibleCount;
         x = x < contentRect.left ? contentRect.left : Math.min(x, contentRect.right);
@@ -507,6 +546,13 @@ public abstract class AbsRender<T extends AbsAdapter<? extends AbsEntry, ? exten
         matrixOffset.mapPoints(pts);
     }
 
+    /** 批量映射缓冲中已写入的点，不处理预留容量。 */
+    public void mapPointBatch(@NotNull Matrix matrix, float[] pts, int offset, int count) {
+        matrix.mapPoints(pts, offset, pts, offset, count);
+        matrixTouch.mapPoints(pts, offset, pts, offset, count);
+        matrixOffset.mapPoints(pts, offset, pts, offset, count);
+    }
+
     /**
      * 按给定矩阵将 entry 的值映射到屏幕像素上
      *
@@ -538,26 +584,28 @@ public abstract class AbsRender<T extends AbsAdapter<? extends AbsEntry, ? exten
         matrixInvert.mapPoints(pts);
     }
 
+    /** 合成当前坐标变换的逆矩阵，供同一帧的多次区域查询使用。 */
+    public boolean invertTransform(@NotNull Matrix matrix, @NotNull Matrix out) {
+        out.setConcat(matrixTouch, matrix);
+        out.postConcat(matrixOffset);
+        return out.invert(out);
+    }
+
     /**
      * 值矩阵运算
      */
-    protected void postMatrixValue(AbsModule<AbsEntry> chartModule) {
+    protected void postMatrixValue(AbsModule<?> chartModule) {
         RectF rect = chartModule.getRect();//视图 rect
         Matrix matrix = chartModule.getMatrix();//视图 matrix
-        //计算 X,Y 轴的极值
-        computeExtremumValue(extremum, chartModule);
-        final float deltaX = extremum[2] - extremum[0];
-        final float deltaY = extremum[3] - extremum[1];
-        if (Float.isInfinite(deltaY) || Float.isInfinite(deltaX)) {
-            return;
-        }
-        final float scaleX = (rect.width() - chartModule.getXCorrectedValue()) / (deltaX == 0 ? adapter.getCount() : deltaX);
-        final float scaleY = (rect.height() - chartModule.getYCorrectedValue()) / deltaY;
-        final float translateX = extremum[0] * scaleX;
-        final float translateY = rect.top + extremum[3] / deltaY * rect.height();
+        float[] extremum = computeExtremumValue(chartModule);
+        float deltaY = extremum[3] - extremum[1];
+        if (deltaY == 0f) deltaY = 1f;
+        float scaleX = rect.width() / extremum[2];
+        float scaleY = rect.height() / deltaY;
+        float translateY = rect.top + extremum[3] / deltaY * rect.height();
         matrix.reset();
         matrix.postScale(scaleX, -scaleY);
-        matrix.postTranslate(-translateX, translateY);
+        matrix.postTranslate(0f, translateY);
     }
 
     /**
@@ -582,11 +630,9 @@ public abstract class AbsRender<T extends AbsAdapter<? extends AbsEntry, ? exten
         float translate;
         if (firstLoad) {
             firstLoad = false;
-            translate = cacheMaxScrollOffset > 0 ? cacheCurrentTransX + (cacheMaxScrollOffset - maxScrollOffset) :
-                    -maxScrollOffset;
+            translate = cacheMaxScrollOffset > 0 ? cacheCurrentTransX + (cacheMaxScrollOffset - maxScrollOffset) : -maxScrollOffset;
         } else {
-            translate = touchValues[Matrix.MTRANS_X] <= -lastMaxScrollOffset ? -maxScrollOffset :
-                    touchValues[Matrix.MTRANS_X] - (maxScrollOffset - lastMaxScrollOffset) - attribute.leftScrollOffset;
+            translate = touchValues[Matrix.MTRANS_X] <= -lastMaxScrollOffset ? -maxScrollOffset : touchValues[Matrix.MTRANS_X] - (maxScrollOffset - lastMaxScrollOffset) - attribute.leftScrollOffset;
         }
         translate = Math.max(-maxScrollOffset, translate);
         translate = Math.min(minScrollOffset, translate);
@@ -608,37 +654,48 @@ public abstract class AbsRender<T extends AbsAdapter<? extends AbsEntry, ? exten
     /**
      * 计算显示区域内 X,Y 轴的范围
      */
-    protected void computeExtremumValue(float[] extremum, AbsModule<AbsEntry> chartModule) {
-        //X轴
-        extremum[0] = (float) chartModule.getMinX().value;
-        extremum[2] = (float) chartModule.getMaxX().value;
-        //Y轴
-        extremum[1] = (float) chartModule.getMinY().value;
-        extremum[3] = (float) chartModule.getMaxY().value;
+    protected float[] computeExtremumValue(AbsModule<?> module) {
+        float[] extremum = module.getViewport().getExtremum();
+        extremum[0] = 0f;
+        extremum[2] = adapter.getCount();
+        float minY = module.getIncrementMinY();
+        float maxY = module.getIncrementMaxY();
+        if (minY <= maxY && Float.isFinite(maxY - minY)) {
+            extremum[1] = minY;
+            extremum[3] = maxY;
+        } else {
+            extremum[1] = 0f;
+            extremum[3] = 1f;
+        }
+        return extremum;
     }
 
     /**
      * 渲染Drawing
      */
     private void renderDrawing(Canvas canvas, AbsModule<AbsEntry> module) {
-        for (AbsDrawing<?, ?> drawing : module.getDrawingList()) {
+        float[] extremum = module.getViewport().getExtremum();
+        var drawings = module.getDrawingList();
+        for (int index = 0; index < drawings.size(); index++) {
+            AbsDrawing<?, ?> drawing = drawings.get(index);
             if (checkDrawingState(drawing, module)) {
                 drawing.readyComputation(canvas, begin, end, extremum);
             }
         }
-        for (AbsDrawing<?, ?> drawing : module.getDrawingList()) {
+        for (int index = 0; index < drawings.size(); index++) {
+            AbsDrawing<?, ?> drawing = drawings.get(index);
             if (checkDrawingState(drawing, module)) {
-                for (int i = begin; i < end; i++) {
-                    drawing.onComputation(begin, end, i, extremum);
-                }
+                drawing.computeEntries(begin, end, extremum);
             }
         }
-        for (AbsDrawing<?, ?> drawing : module.getDrawingList()) {
+        for (int index = 0; index < drawings.size(); index++) {
+            AbsDrawing<?, ?> drawing = drawings.get(index);
             if (checkDrawingState(drawing, module)) {
                 drawing.onDraw(canvas, begin, end, extremum);
             }
         }
-        for (AbsDrawing<?, ?> drawing : module.getDrawingList()) {
+        for (int index = 0; index < drawings.size(); index++) {
+            AbsDrawing<?, ?> drawing = drawings.get(index);
             if (checkDrawingState(drawing, module)) {
                 drawing.drawOver(canvas);
             }
@@ -650,14 +707,90 @@ public abstract class AbsRender<T extends AbsAdapter<? extends AbsEntry, ? exten
      *
      * @return true:绘制  false:不绘制
      */
-    private boolean checkDrawingState(AbsDrawing<?, ?> drawing, AbsModule<AbsEntry> module) {
+    private boolean checkDrawingState(AbsDrawing<?, ?> drawing, AbsModule<?> module) {
         if (!drawing.isInit()) {
             return false;
         }
-        if (drawing instanceof IndexDrawing) {
-            return module.canRender(((IndexDrawing<?, ?>) drawing).getIndexType());
+        if (drawing instanceof IndexDrawing<?, ?> indexDrawing) {
+            return module instanceof IndexModule<?> && ((IndexModule<?>) module).canRender(indexDrawing.getIndexType());
+        }
+        if (drawing instanceof TagDrawing<?> tagDrawing) {
+            return module instanceof TagModule tagModule && tagModule.canRender(tagDrawing.getTagType());
         }
         return true;
+    }
+
+    /** 已绘制的几何随布局、数据或坐标变更失效。 */
+    public void invalidateFrameGeometry() {
+        frameDrawn = false;
+        hitFrameDrawn = false;
+        hitRevision++;
+    }
+
+    /** 实时数据已更新，但下一帧绘制前，屏幕仍显示上一帧的点击目标。 */
+    public void invalidateDataGeometry() {
+        if (isReady()) frameDrawn = false;
+        else invalidateFrameGeometry();
+    }
+
+    public long getHitRevision() {
+        return hitRevision;
+    }
+
+    public boolean isHitFrameDrawn(long id) {
+        return hitFrameDrawn && frameId == id;
+    }
+
+    public long getFrameId() {
+        return frameId;
+    }
+
+    public boolean isFrameDrawn(long id) {
+        return frameDrawn && frameId == id;
+    }
+
+    /** 只开放当前图表本帧已计算的分区坐标。 */
+    public boolean hasGeometryInputs(AbsModule<?> module) {
+        return (matricesReady || frameDrawn) && module != null && module.getViewport().isReady(renderKey, frameId);
+    }
+
+    /** 组合时指定先摆放的实例，顺序与 Canvas 层级无关。 */
+    public void setPlacementOrder(AbsDrawing<?, ?>... drawings) {
+        if (drawings == null) return;
+        placementOrder = drawings.length == 0 ? null : drawings.clone();
+        invalidateFrameGeometry();
+    }
+
+    /** 被禁用或已移除的来源不参与查询。 */
+    public boolean canQueryGeometry(AbsDrawing<?, ?> drawing, AbsModule<?> module) {
+        return isReady() && drawing != null && checkDrawingState(drawing, module)
+                && isActiveModule(module)
+                && (!module.isOverlay() || isViewportActive(module))
+                && containsInstance(module.getDrawingList(), drawing);
+    }
+
+    /** 直接移除或禁用布局模块后，叠层不可再命中上一帧的内容。 */
+    private boolean isViewportActive(AbsModule<?> layer) {
+        var viewport = layer.getViewport();
+        var modules = chartModules.get(viewport.getGroup());
+        if (modules == null) return false;
+        for (int i = 0; i < modules.size(); i++) {
+            var module = modules.get(i);
+            if (module.getViewport() == viewport && !module.isOverlay()) return module.isEnable();
+        }
+        return false;
+    }
+
+    private boolean isActiveModule(AbsModule<?> module) {
+        return module != null && module.isEnable() && containsInstance(chartModules.get(module.getModuleGroup()), module);
+    }
+
+    private static boolean containsInstance(List<?> list, Object instance) {
+        if (list == null) return false;
+        for (int i = 0, size = list.size(); i < size; i++) {
+            if (list.get(i) == instance) return true;
+        }
+        return false;
     }
 
     /**
@@ -678,14 +811,31 @@ public abstract class AbsRender<T extends AbsAdapter<? extends AbsEntry, ? exten
      * 重置图表组件
      */
     public void resetChartModules() {
+        invalidateFrameGeometry();
+        placementOrder = null;
         this.chartModules.clear();
+        this.focusModule = null;
+        this.mainModule = null;
+        clearHighlight();
     }
 
     /**
      * 添加图表组件
      */
-    public void addModule(@NotNull AbsModule<? extends AbsEntry> module) {
+    public void addModule(AbsModule<? extends AbsEntry> module) {
+        if (module == null) return;
+        if (module instanceof TagModule tag) {
+            String key = tag.getKey();
+            if (key == null || key.isEmpty() || !tag.isOverlay()) return;
+            var layers = chartModules.get(module.getModuleGroup());
+            if (layers != null) {
+                for (var item : layers) {
+                    if (item instanceof TagModule existing && key.equals(existing.getKey())) return;
+                }
+            }
+        }
         List<AbsModule<AbsEntry>> modules = chartModules.computeIfAbsent(module.getModuleGroup(), k -> new ArrayList<>());
+        invalidateFrameGeometry();
         modules.add((AbsModule<AbsEntry>) module);
     }
 
@@ -712,25 +862,17 @@ public abstract class AbsRender<T extends AbsAdapter<? extends AbsEntry, ? exten
         return end;
     }
 
+    /** 按分组查询已装配的模块，布局前也可使用。 */
+    public List<AbsModule<AbsEntry>> getModules(@ModuleGroup int group) {
+        var modules = chartModules.get(group);
+        return modules == null ? Collections.emptyList() : modules;
+    }
+
     /**
      * 获取所有模型
      */
     public LinkedHashMap<Integer, List<AbsModule<AbsEntry>>> getModules() {
         return chartModules;
-    }
-
-    /**
-     * 获取指定模型
-     */
-    public AbsModule<?> getModule(@IndexType int indexType, @ModuleGroup int moduleGroupType) {
-        List<AbsModule<AbsEntry>> modules = chartModules.get(moduleGroupType);
-        if (null == modules) return null;
-        for (AbsModule<AbsEntry> module : modules) {
-            if (module.getModuleIndexType() == indexType) {
-                return module;
-            }
-        }
-        return null;
     }
 
     /**
@@ -746,25 +888,30 @@ public abstract class AbsRender<T extends AbsAdapter<? extends AbsEntry, ? exten
      * @return (返回响应事件的元素ID)
      */
     public int onClick(float x, float y) {
-        for (Map.Entry<Integer, List<AbsModule<AbsEntry>>> item : chartModules.entrySet()) {
-            for (AbsModule<AbsEntry> module : item.getValue()) {
-                int clickId = module.onClick(x, y);
-                if (clickId == ClickDrawingID.ID_NONE) {
-                    continue;
-                }
-                return clickId;
+        AbsDrawing<?, ?> drawing = findClickDrawing(x, y);
+        return drawing == null ? ClickDrawingID.ID_NONE : drawing.getId();
+    }
+
+    public AbsDrawing<?, ?> findClickDrawing(float x, float y) {
+        for (List<AbsModule<AbsEntry>> modules : chartModules.values()) {
+            for (int i = 0; i < modules.size(); i++) {
+                AbsModule<?> module = modules.get(i);
+                if (module.isOverlay() && !isViewportActive(module)) continue;
+                AbsDrawing<?, ?> drawing = module.findClickDrawing(x, y);
+                if (drawing != null && drawing.getId() != ClickDrawingID.ID_NONE) return drawing;
             }
         }
-        return ClickDrawingID.ID_NONE;
+        return null;
     }
 
     /**
      * 重置x,y焦点的Module
      */
     public void resetFocusModule(float x, float y) {
-        if (null != focusModule && focusModule.getRect().contains(x, y)) return;
+        boolean active = isActiveModule(focusModule);
+        if (active && focusModule.getRect().contains(x, y)) return;
         for (Map.Entry<Integer, List<AbsModule<AbsEntry>>> item : chartModules.entrySet()) {
-            if (item.getKey() == ModuleGroup.FLOAT) continue;
+            if (item.getKey() == ModuleGroup.FLOAT || item.getKey() == ModuleGroup.TAG) continue;
             for (AbsModule<AbsEntry> module : item.getValue()) {
                 if (!module.isEnable()) continue;
                 if (module.getRect().contains(x, y)) {
@@ -773,7 +920,7 @@ public abstract class AbsRender<T extends AbsAdapter<? extends AbsEntry, ? exten
                 }
             }
         }
-        focusModule = null == focusModule ? mainModule : focusModule;
+        if (!active) focusModule = mainModule;
     }
 
     /**
@@ -781,36 +928,75 @@ public abstract class AbsRender<T extends AbsAdapter<? extends AbsEntry, ? exten
      */
     public void render(Canvas canvas) {
         if (!isReady()) {
+            invalidateFrameGeometry();
             return;
         }
+        frameDrawn = hitFrameDrawn = false;
+        frameId++;
         computeVisibleIndex();
         computeMinMax();
-        for (Map.Entry<Integer, List<AbsModule<AbsEntry>>> item : chartModules.entrySet()) {
-            for (AbsModule<AbsEntry> module : item.getValue()) {
-                if (!module.isEnable()) {
-                    continue;
+        highlightIndex = -1;
+        if (highlight) {
+            resetFocusModule(highlightTouchX, highlightTouchY);
+            RectF rect = focusModule.getRect();
+            highlightPoint[0] = Math.max(rect.left, Math.min(highlightTouchX, rect.right));
+            highlightPoint[1] = Math.max(rect.top, Math.min(highlightTouchY, rect.bottom));
+        }
+        try {
+            matricesReady = true;
+            if (highlight && begin < end) resolveHighlight();
+            if (placementOrder != null) {
+                for (var drawing : placementOrder) {
+                    if (drawing != null) drawing.preparePlacement(this, begin, end);
                 }
-                postMatrixValue(module);
-                renderDrawing(canvas, module);
             }
+            for (var modules : chartModules.values()) {
+                for (int i = 0; i < modules.size(); i++) {
+                    var module = modules.get(i);
+                    if (!module.isEnable()) continue;
+                    if (!module.isOverlay()) {
+                        renderDrawing(canvas, module);
+                        continue;
+                    }
+                    if (!module.getViewport().isReady(renderKey, frameId)) continue;
+                    int save = canvas.save();
+                    try {
+                        canvas.clipRect(module.getRect());
+                        renderDrawing(canvas, module);
+                    } finally {
+                        canvas.restoreToCount(save);
+                    }
+                }
+            }
+            frameDrawn = hitFrameDrawn = true;
+        } finally {
+            matricesReady = false;
         }
     }
 
     /**
-     * 计算当前显示区域内 entry 在 Y 轴上的最小值和最大值
+     * 主图矩阵就绪后，命中当前触点。
+     */
+    protected void resolveHighlight() {
+    }
+
+    /**
+     * 每个独立分区统计一次可见极值并更新矩阵，叠层共享计算结果。
      */
     protected void computeMinMax() {
-        for (Map.Entry<Integer, List<AbsModule<AbsEntry>>> item : chartModules.entrySet()) {
-            for (AbsModule<AbsEntry> module : item.getValue()) {
-                if (module.isEnable()) {
+        for (var modules : chartModules.values()) {
+            for (int index = 0; index < modules.size(); index++) {
+                var module = modules.get(index);
+                if (module.isEnable() && !module.isOverlay()) {
                     module.resetMinMax();
                     for (int i = begin; i < end; i++) {
                         module.computeMinMax(adapter.getItem(i));
                     }
+                    postMatrixValue(module);
+                    module.getViewport().markReady(renderKey, frameId);
                 }
             }
         }
-        adapter.calculateMinAndMax(begin, end);
     }
 
     /**
@@ -836,6 +1022,8 @@ public abstract class AbsRender<T extends AbsAdapter<? extends AbsEntry, ? exten
      * 数据更改
      */
     public void onDataChange() {
+        invalidateDataGeometry();
+        highlightIndex = -1;
         if (isReady()) {
             resetPointsWidth();
             resetMatrix();
@@ -846,6 +1034,6 @@ public abstract class AbsRender<T extends AbsAdapter<? extends AbsEntry, ? exten
      * 是否已经就绪
      */
     public boolean isReady() {
-        return null != mainModule && !viewRect.isEmpty() && null != adapter && adapter.getCount() > 0;
+        return isActiveModule(mainModule) && !viewRect.isEmpty() && null != adapter && adapter.getCount() > 0;
     }
 }

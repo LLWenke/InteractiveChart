@@ -15,6 +15,7 @@ import android.os.Looper;
 import android.widget.ProgressBar;
 import android.widget.Toast;
 
+import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 
@@ -75,7 +76,7 @@ public class ChartActivity extends AppCompatActivity implements ChartTabListener
 
     private int loadStartPos = 0;
     private int loadEndPos = 0;
-    private final int loadCount = 300;
+    private static final int LOAD_COUNT = 300;
     private CandleAdapter candleAdapter;
     private DepthAdapter depthAdapter;
 
@@ -84,28 +85,35 @@ public class ChartActivity extends AppCompatActivity implements ChartTabListener
     //数据监视器
     private final PropertyChangeListener propertyChangeListener = evt -> {
         switch ((ObserverArg) evt.getNewValue()) {
-            case INIT:
-            case ATTR_UPDATE:
-            case RESET:
+            case INIT, ATTR_UPDATE, RESET -> {
                 if (dataShowType == DataDisplayType.REAL_TIME.ordinal()) {
                     PushService.stopPush();
                     new Handler(Looper.getMainLooper())
                             .postDelayed(ChartActivity.this::startPush, 1000);
                 }
-            case ADD:
-            case NORMAL:
-                if (null == candleAdapter || candleAdapter.getCount() == 0) {
-                    return;
-                }
-                chartLayout.loadComplete(candleProgressBar);
-                chartLayout.loadComplete(depthProgressBar);
-                break;
+            }
+            case ADD, NORMAL -> { }
+            default -> { return; }
+        }
+        if (candleAdapter != null && candleAdapter.getCount() != 0) {
+            chartLayout.loadComplete(candleProgressBar);
+            chartLayout.loadComplete(depthProgressBar);
         }
     };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE) {
+                    setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+                } else {
+                    finish();
+                }
+            }
+        });
         this.dataShowType =
                 getIntent().getIntExtra(DATA_SHOW_KEY, DataDisplayType.PAGING.ordinal());
         initUI();
@@ -134,16 +142,17 @@ public class ChartActivity extends AppCompatActivity implements ChartTabListener
     }
 
     private void startPush() {
+        CandleEntry lastEntry = candleAdapter.getItem(candleAdapter.getLastPosition());
+        if (isFinishing() || isDestroyed() || lastEntry == null) return;
         if (!EventBus.getDefault().isRegistered(this)) {
             EventBus.getDefault().register(this);
         }
-        CandleEntry lastEntry = candleAdapter.getItem(candleAdapter.getLastPosition());
         Intent startIntent = new Intent(this, PushService.class);
-        startIntent.putExtra("open", lastEntry.getOpen().value);
-        startIntent.putExtra("high", lastEntry.getHigh().value);
-        startIntent.putExtra("low", lastEntry.getLow().value);
-        startIntent.putExtra("close", lastEntry.getClose().value);
-        startIntent.putExtra("volume", lastEntry.getVolume().value);
+        startIntent.putExtra("open", lastEntry.getOpenValue().value);
+        startIntent.putExtra("high", lastEntry.getHighValue().value);
+        startIntent.putExtra("low", lastEntry.getLowValue().value);
+        startIntent.putExtra("close", lastEntry.getCloseValue().value);
+        startIntent.putExtra("volume", lastEntry.getVolumeValue().value);
         startIntent.putExtra("time", lastEntry.getTime().getTime());
         this.startService(startIntent);
     }
@@ -195,7 +204,7 @@ public class ChartActivity extends AppCompatActivity implements ChartTabListener
 
     private void initChart() {
         if (null == depthAdapter) {
-            this.depthAdapter = new DepthAdapter(4, 4, "BTC", "USDT");
+            this.depthAdapter = new DepthAdapter(4, 4, 2,"BTC", "USDT");
         }
         this.depthChart.setAdapter(depthAdapter);
         if (null == candleAdapter) {
@@ -203,8 +212,8 @@ public class ChartActivity extends AppCompatActivity implements ChartTabListener
                     new CandleAdapter(new IndexBuildConfig(IndexManager.INSTANCE.getIndexConfigs(
                             this)));
             this.candleAdapter.setScale(4, 4);
+            this.candleAdapter.addDataChangeSupport(propertyChangeListener);
         }
-        this.candleAdapter.addDataChangeSupport(propertyChangeListener);
         this.candleChart.setAdapter(candleAdapter);
         if (dataShowType == DataDisplayType.REAL_TIME.ordinal()) {
             this.candleChart.getRender().getAttribute().dataDisplayType = DataDisplayType.REAL_TIME;
@@ -227,15 +236,6 @@ public class ChartActivity extends AppCompatActivity implements ChartTabListener
             }
         });
         this.chartLayout.initChart();
-    }
-
-    @Override
-    public void onBackPressed() {
-        if (getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE) {
-            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
-        } else {
-            finish();
-        }
     }
 
     /**
@@ -282,19 +282,20 @@ public class ChartActivity extends AppCompatActivity implements ChartTabListener
      */
     private void switchTimeType(TimeType timeType, int indexType) {
         chartLayout.loadBegin(REFRESH_LOADING, candleProgressBar, candleChart);
+        boolean mainIndexChanged = chartLayout.setMainIndexType(RenderModel.CANDLE, indexType);
         candleAdapter.setData(timeType, dataShowType == DataDisplayType.REAL_TIME.ordinal() ?
-                getNewestData(loadCount) : getInit());
+                getNewestData() : getInit());
         if (depthAdapter.getCount() == 0) {
             depthAdapter.resetData(depthEntries);
         }
-        if (chartLayout.moduleEnable(RenderModel.CANDLE, ModuleGroup.MAIN, indexType)) {
+        if (mainIndexChanged) {
             candleChart.onViewInit();
         }
     }
 
     private List<CandleEntry> getInit() {
         this.loadStartPos = candleEntries.size() >> 1;
-        this.loadEndPos = loadStartPos + loadCount;
+        this.loadEndPos = loadStartPos + LOAD_COUNT;
         this.loadEndPos = Math.min(loadEndPos, candleEntries.size());
         List<CandleEntry> set = new ArrayList<>();
         for (int i = loadStartPos; i < loadEndPos; i++) {
@@ -304,8 +305,8 @@ public class ChartActivity extends AppCompatActivity implements ChartTabListener
     }
 
     private List<CandleEntry> getHeader() {
-        int end = loadStartPos;
-        this.loadStartPos = loadStartPos - loadCount;
+        int end = Math.min(loadStartPos, candleEntries.size());
+        this.loadStartPos = loadStartPos - LOAD_COUNT;
         this.loadStartPos = Math.max(loadStartPos, 0);
         List<CandleEntry> entries = new ArrayList<>();
         for (int i = loadStartPos; i < end; i++) {
@@ -319,9 +320,9 @@ public class ChartActivity extends AppCompatActivity implements ChartTabListener
      *
      * @return 数据
      */
-    private List<CandleEntry> getNewestData(int loadCount) {
+    private List<CandleEntry> getNewestData() {
         List<CandleEntry> entries = new ArrayList<>();
-        this.loadStartPos = candleEntries.size() > loadCount ? candleEntries.size() - loadCount : 0;
+        this.loadStartPos = Math.max(0, candleEntries.size() - LOAD_COUNT);
         this.loadEndPos = candleEntries.size();
         for (int i = loadStartPos; i < loadEndPos; i++) {
             entries.add(candleEntries.get(i));
@@ -333,6 +334,11 @@ public class ChartActivity extends AppCompatActivity implements ChartTabListener
     protected void onDestroy() {
         super.onDestroy();
         IndexManager.INSTANCE.removeIndexBuildConfigChangeListener(this);
+        if (candleAdapter != null) {
+            candleAdapter.removeDataChangeSupport(propertyChangeListener);
+            candleAdapter.onDestroy();
+        }
+        if (depthAdapter != null) depthAdapter.onDestroy();
         PushService.stopPush();
         if (EventBus.getDefault().isRegistered(this)) {
             EventBus.getDefault().unregister(this);
@@ -355,10 +361,7 @@ public class ChartActivity extends AppCompatActivity implements ChartTabListener
                     mainModuleIndexType = entry.getModuleIndexType();
                 }
             }
-            chartTabLayout.selectedDefaultIndexType(types.getKey(), indexTypeSet);
-            if (null != chartIndexTabLayout) {
-                chartIndexTabLayout.selectedDefaultIndexType(types.getKey(), indexTypeSet);
-            }
+            syncIndexTabs(types.getKey(), indexTypeSet);
         }
         timeType = null == timeType ? TimeType.FIFTEEN_MINUTE : timeType;
         chartTabLayout.selectedDefaultTimeType(timeType, mainModuleIndexType);
@@ -380,15 +383,15 @@ public class ChartActivity extends AppCompatActivity implements ChartTabListener
     @Nullable
     @Override
     public HashSet<Integer> onAttachIndexTypeChange(int moduleGroupType, int indexType) {
-        if (chartLayout.moduleAttachIndexReset(
+        if (moduleGroupType == ModuleGroup.MAIN && chartLayout.setMainAttachIndexSet(
                 RenderModel.CANDLE,
-                moduleGroupType,
-                IndexType.CANDLE,
                 buildIndexTypeSet(indexType)
         )) {
             candleChart.onViewInit();
         }
-        return chartLayout.getEnableModuleAttachIndexTypeSet(RenderModel.CANDLE, moduleGroupType);
+        HashSet<Integer> enabled = chartLayout.getEnableModuleAttachIndexTypeSet(RenderModel.CANDLE, moduleGroupType);
+        if (chartIndexTabLayout != null) syncIndexTabs(moduleGroupType, enabled);
+        return enabled;
     }
 
     @Nullable
@@ -401,7 +404,14 @@ public class ChartActivity extends AppCompatActivity implements ChartTabListener
         if (chartLayout.moduleEnable(RenderModel.CANDLE, moduleGroupType, indexType, state)) {
             candleChart.onViewInit();
         }
-        return chartLayout.getEnableModuleIndexTypeSet(RenderModel.CANDLE, moduleGroupType);
+        HashSet<Integer> enabled = chartLayout.getEnableModuleIndexTypeSet(RenderModel.CANDLE, moduleGroupType);
+        if (chartIndexTabLayout != null) syncIndexTabs(moduleGroupType, enabled);
+        return enabled;
+    }
+
+    private void syncIndexTabs(int moduleGroupType, @Nullable HashSet<Integer> enabled) {
+        chartTabLayout.selectedDefaultIndexType(moduleGroupType, enabled);
+        if (chartIndexTabLayout != null) chartIndexTabLayout.selectedDefaultIndexType(moduleGroupType, enabled);
     }
 
     @Override
@@ -417,7 +427,7 @@ public class ChartActivity extends AppCompatActivity implements ChartTabListener
     public void onSetting() {
         IndexManager.INSTANCE.setIndexBuildConfig(candleAdapter.getBuildConfig()
                 .getDefaultIndexConfig(candleAdapter.getValueFormatter()));
-        startActivityForResult(new Intent(this, IndexSettingActivity.class), 999);
+        startActivity(new Intent(this, IndexSettingActivity.class));
     }
 
     private HashSet<Integer> buildIndexTypeSet(@IndexType int indexType) {

@@ -4,13 +4,18 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.wk.chart.calculate.CandleDataCalculate;
-import com.wk.chart.compat.Utils;
 import com.wk.chart.compat.config.IndexBuildConfig;
 import com.wk.chart.entry.CandleEntry;
+import com.wk.chart.entry.ValueEntry;
+import com.wk.chart.enumeration.IndexType;
 import com.wk.chart.enumeration.PushType;
 import com.wk.chart.enumeration.TimeType;
+import com.wk.chart.formatter.ValueFormatter;
 import com.wk.utils.DateUtils;
+import com.wk.utils.NumberUtils;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.Date;
 import java.util.List;
 
@@ -51,27 +56,6 @@ public class CandleAdapter extends AbsAdapter<CandleEntry, IndexBuildConfig> {
     }
 
     /**
-     * 在给定的范围内，计算最大值和最小值
-     */
-    @Override
-    public void calculateMinAndMax(int start, int end) {
-        minYIndex = maxYIndex = start;
-        CandleEntry minEntry = getItem(minYIndex);
-        CandleEntry maxEntry = getItem(maxYIndex);
-        for (int i = start + 1; i < end; i++) {
-            CandleEntry entry = getItem(i);
-            if (entry.getLow().value < minEntry.getLow().value) {
-                minYIndex = i;
-                minEntry = entry;
-            }
-            if (entry.getHigh().value > maxEntry.getHigh().value) {
-                maxYIndex = i;
-                maxEntry = entry;
-            }
-        }
-    }
-
-    /**
      * 清空数据
      */
     @Override
@@ -101,9 +85,6 @@ public class CandleAdapter extends AbsAdapter<CandleEntry, IndexBuildConfig> {
     @Override
     public synchronized void addHeaderData(List<CandleEntry> data) {
         if (null == timeType) return;
-        if (!Utils.listIsEmpty(data)) {
-            stopAnimator();
-        }
         super.addHeaderData(data);
     }
 
@@ -113,9 +94,6 @@ public class CandleAdapter extends AbsAdapter<CandleEntry, IndexBuildConfig> {
     @Override
     public synchronized void addFooterData(List<CandleEntry> data) {
         if (null == timeType) return;
-        if (!Utils.listIsEmpty(data)) {
-            stopAnimator();
-        }
         super.addFooterData(data);
     }
 
@@ -187,11 +165,15 @@ public class CandleAdapter extends AbsAdapter<CandleEntry, IndexBuildConfig> {
     void buildData(@NonNull IndexBuildConfig buildConfig, @NonNull List<CandleEntry> data, int startPosition) {
         //构建指标配置参数
         buildConfig.buildIndexFlags(getValueFormatter());
-        //构建数据基础属性值
-        buildValueScale(data, startPosition);
+        //构建时间数据
         buildTimeText(data, startPosition);
+        //构建蜡烛数据
+        buildCandleData(data, startPosition);
+        //构建交易量数据
+        buildVolumeData(data, startPosition);
         //计算 MA EMA MACD BOLL SAR RSI KDJ WR 指标
-        calculate.calculateMA(data, buildConfig, getValueFormatter(), getScale(), startPosition);
+        calculate.calculateCandleMA(data, buildConfig, getValueFormatter(), getScale(), startPosition);
+        calculate.calculateVolumeMA(data, buildConfig, getValueFormatter(), getScale(), startPosition);
         calculate.calculateEMA(data, buildConfig, getValueFormatter(), getScale(), startPosition);
         calculate.calculateMACD(data, buildConfig, getValueFormatter(), getScale(), startPosition);
         calculate.calculateBOLL(data, buildConfig, getValueFormatter(), getScale(), startPosition);
@@ -202,17 +184,56 @@ public class CandleAdapter extends AbsAdapter<CandleEntry, IndexBuildConfig> {
         calculate.calculateWR(data, buildConfig, getValueFormatter(), getScale(), startPosition);
     }
 
+    @Override
+    boolean supportsAnimation() {
+        return true;
+    }
+
     /**
-     * 构建值精度
+     * 构建蜡烛数据
      */
-    private void buildValueScale(@NonNull List<CandleEntry> data, int startPosition) {
+    private void buildCandleData(@NonNull List<CandleEntry> data, int startPosition) {
+        ValueFormatter formatter = getValueFormatter();
+        int quoteScale = getScale().getQuoteScale();
+        int quantifyScale = getScale().getQuantifyScale();
         for (int i = startPosition, z = data.size(); i < z; i++) {
-            data.get(i).buildValueScale(getScale(), getValueFormatter());
+            CandleEntry item = data.get(i);
+            BigDecimal openValue = NumberUtils.parseBigDecimal(item.getOpen(), quoteScale);
+            BigDecimal closeValue = NumberUtils.parseBigDecimal(item.getClose(), quoteScale);
+            BigDecimal highValue = NumberUtils.parseBigDecimal(item.getHigh(), quoteScale);
+            BigDecimal lowValue = NumberUtils.parseBigDecimal(item.getLow(), quoteScale);
+            BigDecimal changeAmountValue = closeValue.subtract(openValue);
+            BigDecimal changeRateValue = changeAmountValue.multiply(NumberUtils.parseBigDecimal("100")).divide(
+                    openValue.compareTo(BigDecimal.ZERO) == 0 ? BigDecimal.ONE : openValue, quantifyScale, RoundingMode.DOWN);
+            String direction = openValue.compareTo(closeValue) > 0 ? "" : "+";
+            ValueEntry[] entryArray = new ValueEntry[6];
+            entryArray[0] = new ValueEntry(openValue.doubleValue()).formatFixed(formatter, quoteScale);
+            entryArray[1] = new ValueEntry(highValue.doubleValue()).formatFixed(formatter, quoteScale);
+            entryArray[2] = new ValueEntry(lowValue.doubleValue()).formatFixed(formatter, quoteScale);
+            entryArray[3] = new ValueEntry(closeValue.doubleValue()).formatFixed(formatter, quoteScale);
+            entryArray[4] = new ValueEntry(changeAmountValue.doubleValue()).formatFixedSign(formatter, direction, quoteScale);
+            entryArray[5] = new ValueEntry(changeRateValue.doubleValue()).formatFixedSign(formatter, direction, quantifyScale);
+            entryArray[5].valueFormat += "%";
+            item.putIndex(IndexType.CANDLE, entryArray);
         }
     }
 
     /**
-     * 构建时间显示文字
+     * 构建交易量数据
+     */
+    private void buildVolumeData(@NonNull List<CandleEntry> data, int startPosition) {
+        ValueFormatter formatter = getValueFormatter();
+        int quantifyScale = getScale().getQuantifyScale();
+        for (int i = startPosition, z = data.size(); i < z; i++) {
+            CandleEntry item = data.get(i);
+            BigDecimal volumeValue = NumberUtils.parseBigDecimal(item.getVolume(), quantifyScale);
+            ValueEntry entry = new ValueEntry(volumeValue.doubleValue()).formatUnit(formatter, quantifyScale);
+            item.putIndex(IndexType.VOLUME, entry);
+        }
+    }
+
+    /**
+     * 构建时间数据
      */
     private void buildTimeText(@NonNull List<CandleEntry> data, int startPosition) {
         for (int i = startPosition, z = data.size(); i < z; i++) {

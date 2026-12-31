@@ -7,6 +7,9 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
 
+import com.wk.chart.interfaces.DrawingOutlineProvider;
+import com.wk.chart.drawing.base.PathGeometry;
+
 import com.wk.chart.adapter.DepthAdapter;
 import com.wk.chart.compat.Utils;
 import com.wk.chart.compat.attribute.DepthAttribute;
@@ -18,13 +21,14 @@ import com.wk.chart.entry.DepthEntry;
 import com.wk.chart.enumeration.HighLightStyle;
 import com.wk.chart.enumeration.IndexType;
 import com.wk.chart.module.AbsModule;
+import com.wk.chart.module.DepthModule;
 import com.wk.chart.render.DepthRender;
 
 /**
  * <p>深度图高亮组件</p>
  */
 
-public class DepthHighlightDrawing extends IndexDrawing<DepthRender, AbsModule<AbsEntry>> {
+public class DepthHighlightDrawing extends IndexDrawing<DepthRender, DepthModule> implements DrawingOutlineProvider {
     private static final String TAG = "DepthHighlightDrawing";
     private DepthAttribute attribute;//配置文件
     private final AxisTextMarker axisTextMarker;//axis标签
@@ -33,6 +37,7 @@ public class DepthHighlightDrawing extends IndexDrawing<DepthRender, AbsModule<A
     private final Paint askHighlightPaint = new Paint(Paint.ANTI_ALIAS_FLAG); // 卖单高亮线条画笔
     private final Paint bidCirclePaint = new Paint(Paint.ANTI_ALIAS_FLAG);//买单圆点画笔
     private final Paint askCirclePaint = new Paint(Paint.ANTI_ALIAS_FLAG);//卖单圆点画笔
+    private PathGeometry geometry;
     private final Path highlightPath = new Path();//高亮线绘制路径
     private final float[] highlightPoint = new float[2];//高亮线条x，y
 
@@ -43,7 +48,7 @@ public class DepthHighlightDrawing extends IndexDrawing<DepthRender, AbsModule<A
     }
 
     @Override
-    public void onInit(DepthRender render, AbsModule<AbsEntry> chartModule) {
+    public void onInit(DepthRender render, DepthModule chartModule) {
         super.onInit(render, chartModule);
         attribute = render.getAttribute();
 
@@ -99,9 +104,16 @@ public class DepthHighlightDrawing extends IndexDrawing<DepthRender, AbsModule<A
 
     @Override
     public void drawOver(Canvas canvas) {
-        if (!render.isHighlight()) {
-            return;
-        }
+        drawHighlight(canvas, null, null);
+    }
+
+    @Override
+    public boolean visitGeometry(RectF area, Visitor visitor) {
+        return !hasGeometryInputs() || drawHighlight(null, area, visitor);
+    }
+
+    private boolean drawHighlight(Canvas canvas, RectF area, Visitor visitor) {
+        if (!render.hasHighlightEntry()) return true;
         // 绘制高亮
         Paint circlePant;//圆点画笔
         Paint highlightPaint;//高亮线画笔
@@ -109,7 +121,7 @@ public class DepthHighlightDrawing extends IndexDrawing<DepthRender, AbsModule<A
         String axisMarkerText, gridMarkerText;
         float[] axisMarkerBuffer, gridMarkerBuffer;
         float highlightX = render.getHighlightPoint()[0];
-        DepthEntry entry = render.getAdapter().getItem(render.getAdapter().getHighlightIndex());
+        DepthEntry entry = render.getAdapter().getItem(render.getHighlightIndex());
         //获取当前焦点区域内的图表模型
         AbsModule<AbsEntry> focusModule =
                 attribute.axisHighlightLabelAutoSelect ? render.getFocusModule() : render.getMainModule();
@@ -166,28 +178,50 @@ public class DepthHighlightDrawing extends IndexDrawing<DepthRender, AbsModule<A
         if (attribute.highLightStyle != HighLightStyle.NONE) {
             //设置高亮线宽度
             float pointWidth = render.getSubtractSpacePointWidth();
-            highlightPaint.setStrokeWidth(attribute.axisHighlightAutoWidth ? pointWidth : attribute.lineWidth);
+            setStrokeWidth(highlightPaint, attribute.axisHighlightAutoWidth ? pointWidth : attribute.lineWidth);
             //绘制axis高亮线
             highlightPath.moveTo(left, highlightPoint[1]);
             highlightPath.lineTo(right, highlightPoint[1]);
-            canvas.drawPath(highlightPath, highlightPaint);
-            highlightPath.rewind();
+            if (!drawPath(canvas, area, visitor, highlightPaint)) return false;
             //绘制grid高亮线
             highlightPath.moveTo(highlightPoint[0], top);
             highlightPath.lineTo(highlightPoint[0], bottom);
-            canvas.drawPath(highlightPath, highlightPaint);
-            highlightPath.rewind();
+            if (!drawPath(canvas, area, visitor, highlightPaint)) return false;
         }
         //绘制圆点
-        canvas.drawCircle(render.getHighlightPoint()[0], render.getHighlightPoint()[1],
-                attribute.circleSize / 2f, circlePant
-        );
+        float x = render.getHighlightPoint()[0], y = render.getHighlightPoint()[1];
+        float radius = attribute.circleSize / 2f;
+        if (canvas != null) canvas.drawCircle(x, y, radius, circlePant);
+        else {
+            highlightPath.addCircle(x, y, radius, Path.Direction.CW);
+            if (!drawPath(null, area, visitor, circlePant)) return false;
+        }
         //绘制标签
         if (null != axisTextMarker) {
-            axisTextMarker.onChildViewDraw(canvas, axisMarkerText);
+            if (canvas != null) axisTextMarker.onChildViewDraw(canvas, axisMarkerText);
+            else if (!axisTextMarker.visitGeometry(axisMarkerText, area, visitor)) return false;
         }
         if (null != gridTextMarker) {
-            gridTextMarker.onChildViewDraw(canvas, gridMarkerText);
+            if (canvas != null) gridTextMarker.onChildViewDraw(canvas, gridMarkerText);
+            else return gridTextMarker.visitGeometry(gridMarkerText, area, visitor);
         }
+        return true;
+    }
+
+    private boolean drawPath(Canvas canvas, RectF area, Visitor visitor, Paint paint) {
+        try {
+            if (canvas != null) {
+                canvas.drawPath(highlightPath, paint);
+                return true;
+            }
+            if (geometry == null) geometry = new PathGeometry();
+            return geometry.visit(highlightPath, paint, null, area, visitor);
+        } finally {
+            highlightPath.rewind();
+        }
+    }
+
+    private static void setStrokeWidth(Paint paint, float width) {
+        if (paint.getStrokeWidth() != width) paint.setStrokeWidth(width);
     }
 }

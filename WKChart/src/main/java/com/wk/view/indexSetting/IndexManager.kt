@@ -55,31 +55,27 @@ object IndexManager {
         return getIndexConfigs(indexType)
     }
 
+    /** 在设置页提交时合并实际变化；无修改返回时不保存、不触发指标重算。 */
     fun updateIndexConfigs(context: Context, updateIndexConfigData: List<IndexBaseNode>) {
-        mIndexConfigs?.let {
-            GlobalScope.launch(context = Dispatchers.IO) {
-                for (item in updateIndexConfigData) {
-                    it[item.indexType]?.let { index ->
-                        item.childNode?.let { nodes ->
-                            for (i in nodes.indices) {
-                                val node = nodes[i]
-                                if (node is IndexChildNode && i < index.flagEntries.size) {
-                                    val flagEntry = index.flagEntries[i]
-                                    flagEntry.isEnable = node.isEnable()
-                                    flagEntry.setFlag(node.flag, mFormatter)
-                                } else {
-                                    break
-                                }
-                            }
-                        }
-                    }
-                }
-                withContext(context = Dispatchers.Main) {
-                    saveIndexConfigs(context)
-                    notifyAllListener()
-                }
+        val configs = mIndexConfigs ?: return
+        var changed = false
+        for (item in updateIndexConfigData) {
+            val flags = configs[item.indexType]?.flagEntries ?: continue
+            val nodes = item.childNode ?: continue
+            var i = 0
+            for (flag in flags) {
+                if (flag.term.isNullOrEmpty()) continue
+                val node = nodes.getOrNull(i++) as? IndexChildNode ?: break
+                val enabled = node.isEnable()
+                if (flag.isEnable == enabled && flag.flag == node.flag) continue
+                flag.isEnable = enabled
+                flag.setFlag(node.flag, mFormatter)
+                changed = true
             }
         }
+        if (!changed) return
+        saveIndexConfigs(context)
+        notifyAllListener()
     }
 
     private fun saveIndexConfigs(context: Context) {

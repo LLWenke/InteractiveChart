@@ -1,34 +1,28 @@
 package com.wk.chart.entry;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
-import com.wk.chart.enumeration.MarkerPointType;
+import com.wk.chart.enumeration.IndexType;
+import com.wk.chart.enumeration.OrderMarkingTagType;
 import com.wk.chart.enumeration.TimeType;
 import com.wk.chart.formatter.DateFormatter;
-import com.wk.chart.formatter.ValueFormatter;
-import com.wk.utils.NumberUtils;
 
-import java.math.BigDecimal;
-import java.math.RoundingMode;
-import java.util.ArrayList;
 import java.util.Date;
-import java.util.List;
 
 /**
  * <p>蜡烛图数据类</p>
+ * 尚未构建的行情指标通过便捷取值方法返回 NaN 和空文本。
  */
 public class CandleEntry extends IndexEntry {
-    private final ValueEntry open;// 开盘价
-    private final ValueEntry high;// 最高价
-    private final ValueEntry low;// 最低价
-    private final ValueEntry close;// 收盘价
-    private final ValueEntry volume;// 交易量
-    private final ValueEntry changeAmount;// 涨跌额
-    private final ValueEntry changeRate;// 涨跌幅
+    private final String open;// 开盘价
+    private final String high;// 最高价
+    private final String low;// 最低价
+    private final String close;// 收盘价
+    private final String volume;// 交易量
     private String timeText; // 时间显示文本（正常）
     private String shortTimeText; // 时间显示文本（简短）
-    private int markerPointType = MarkerPointType.NORMAL; // 标记点类型
-    private final List<ValueEntry> animatorEntry;//用于动画的属性列表
+    private int markerPointType = OrderMarkingTagType.NORMAL; // 标记点类型
 
     /**
      * 自定义 K 线图用的数据
@@ -49,54 +43,13 @@ public class CandleEntry extends IndexEntry {
             @NonNull Date time
     ) {
         super(time);
-        this.open = new ValueEntry(NumberUtils.parseDouble(open));
-        this.high = new ValueEntry(NumberUtils.parseDouble(high));
-        this.low = new ValueEntry(NumberUtils.parseDouble(low));
-        this.close = new ValueEntry(NumberUtils.parseDouble(close));
-        this.volume = new ValueEntry(NumberUtils.parseDouble(volume));
-        this.changeAmount = new ValueEntry(0d);
-        this.changeRate = new ValueEntry(0d);
+        this.open = open;
+        this.high = high;
+        this.low = low;
+        this.close = close;
+        this.volume = volume;
         this.timeText = "";
         this.shortTimeText = "";
-        this.animatorEntry = new ArrayList<>();
-        this.animatorEntry.add(this.open);
-        this.animatorEntry.add(this.high);
-        this.animatorEntry.add(this.low);
-        this.animatorEntry.add(this.close);
-        this.animatorEntry.add(this.volume);
-    }
-
-    /**
-     * 构建值精度(耗时操作，建议放在子线程)
-     *
-     * @param scale     精度
-     * @param formatter 数值格式化工具
-     */
-    public void buildValueScale(@NonNull ScaleEntry scale, @NonNull ValueFormatter formatter) {
-        int quoteScale = scale.getQuoteScale();
-        BigDecimal openValue = NumberUtils.parseBigDecimal(open.value, quoteScale);
-        BigDecimal closeValue = NumberUtils.parseBigDecimal(close.value, quoteScale);
-        BigDecimal highValue = NumberUtils.parseBigDecimal(high.value, quoteScale);
-        BigDecimal lowValue = NumberUtils.parseBigDecimal(low.value, quoteScale);
-        BigDecimal volumeValue = NumberUtils.parseBigDecimal(volume.value, 2);
-        BigDecimal changeAmountValue = closeValue.subtract(openValue);
-        BigDecimal changeRateValue = changeAmountValue.multiply(NumberUtils.parseBigDecimal("100")).divide(
-                openValue.compareTo(BigDecimal.ZERO) == 0 ? BigDecimal.ONE : openValue, 2, RoundingMode.DOWN);
-        String direction = openValue.compareTo(closeValue) > 0 ? "" : "+";
-        this.open.value = openValue.doubleValue();
-        this.open.valueFormat = formatter.formatFixed(openValue, quoteScale,false);
-        this.high.value = highValue.doubleValue();
-        this.high.valueFormat = formatter.formatFixed(highValue, quoteScale,false);
-        this.low.value = lowValue.doubleValue();
-        this.low.valueFormat = formatter.formatFixed(lowValue, quoteScale,false);
-        this.close.value = closeValue.doubleValue();
-        this.close.valueFormat = formatter.formatFixed(closeValue, quoteScale,false);
-        this.volume.value = volumeValue.doubleValue();
-        this.volume.valueFormat = formatter.formatUnit(volumeValue, 2,false);
-        this.changeAmount.value = changeAmountValue.doubleValue();
-        this.changeAmount.valueFormat = direction + formatter.formatFixed(changeAmountValue, quoteScale,false);
-        this.changeRate.value = changeRateValue.doubleValue();
-        this.changeRate.valueFormat = direction + formatter.formatFixed(changeRateValue, 2,false) + "%";
     }
 
     /**
@@ -110,12 +63,12 @@ public class CandleEntry extends IndexEntry {
         this.timeText = formatter.formatDateToString(getTime(), TimeType.MONTH.pattern());
     }
 
-    public @MarkerPointType
+    public @OrderMarkingTagType
     int getMarkerPointType() {
         return markerPointType;
     }
 
-    public void setMarkerPointType(@MarkerPointType int markerPointType) {
+    public void setMarkerPointType(@OrderMarkingTagType int markerPointType) {
         this.markerPointType = markerPointType;
     }
 
@@ -127,50 +80,83 @@ public class CandleEntry extends IndexEntry {
         return timeText;
     }
 
-    public ValueEntry getOpen() {
+    public String getOpen() {
         return open;
     }
 
-    public ValueEntry getHigh() {
+    public String getHigh() {
         return high;
     }
 
-    public ValueEntry getLow() {
+    public String getLow() {
         return low;
     }
 
-    public ValueEntry getClose() {
+    public String getClose() {
         return close;
     }
 
-    public ValueEntry getVolume() {
+    public String getVolume() {
         return volume;
     }
 
-    public ValueEntry getChangeAmount() {
-        return changeAmount;
+    public ValueEntry getOpenValue() {
+        return getValue(IndexType.CANDLE, 0);
     }
 
-    public ValueEntry getChangeRate() {
-        return changeRate;
+    public ValueEntry getHighValue() {
+        return getValue(IndexType.CANDLE, 1);
     }
 
-    @Override
-    public List<ValueEntry> getAnimatorEntry() {
-        return animatorEntry;
+    public ValueEntry getLowValue() {
+        return getValue(IndexType.CANDLE, 2);
+    }
+
+    public ValueEntry getCloseValue() {
+        return getValue(IndexType.CANDLE, 3);
+    }
+
+    public ValueEntry getChangeAmountValue() {
+        return getValue(IndexType.CANDLE, 4);
+    }
+
+    public ValueEntry getChangeRateValue() {
+        return getValue(IndexType.CANDLE, 5);
+    }
+
+    public ValueEntry getVolumeValue() {
+        return getValue(IndexType.VOLUME, 0);
+    }
+
+    public @Nullable ValueEntry findCloseValue() {
+        return getIndexValue(IndexType.CANDLE, 3);
+    }
+
+    /** 返回完整的开、高、低、收四项所在的原指标数组，不复制。 */
+    public @Nullable ValueEntry[] getOhlcValues() {
+        ValueEntry[] values = getIndex(IndexType.CANDLE);
+        return values != null && values.length >= 4
+                && values[0] != null && values[1] != null && values[2] != null && values[3] != null ? values : null;
+    }
+
+    private @NonNull ValueEntry getValue(@IndexType int indexType, int position) {
+        ValueEntry value = getIndexValue(indexType, position);
+        if (value != null) return value;
+        // 保持便捷 getter 的非空契约。缺项不当作零，也不共享可变的 ValueEntry。
+        ValueEntry missing = new ValueEntry(Double.NaN);
+        missing.valueFormat = "";
+        return missing;
     }
 
     @NonNull
     @Override
     public String toString() {
         return "\nCandleEntry{" +
-                "open=" + getOpen().value +
-                ", high=" + getHigh().value +
-                ", low=" + getLow().value +
-                ", close=" + getClose().value +
-                ", volume=" + getVolume().value +
-                ", changeAmount=" + getChangeAmount().value +
-                ", changeRate=" + getChangeRate().value +
+                "open=" + getOpen() +
+                ", high=" + getHigh() +
+                ", low=" + getLow() +
+                ", close=" + getClose() +
+                ", volume=" + getVolume() +
                 ", time=" + getTime() +
                 '}';
     }

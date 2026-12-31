@@ -413,36 +413,18 @@ public class AttributeRead {
         ); //（展开时） 游标三角高度
 
         /*
-         * 极值Label有关属性
-         */
-        attribute.extremumLabelMarginHorizontal =
-                a.getDimension(
-                        R.styleable.ChartView_extremumLabelMarginHorizontal,
-                        attribute.extremumLabelMarginHorizontal
-                ); // 极值Label的水平边距
-        attribute.extremumLabelMarginVertical =
-                a.getDimension(
-                        R.styleable.ChartView_extremumLabelMarginVertical,
-                        attribute.extremumLabelMarginVertical
-                ); // 极值Label的垂直边距
-        attribute.extremumLabelPosition = a.getInt(
-                R.styleable.ChartView_extremumLabelPosition,
-                attribute.extremumLabelPosition
-        ); // 极值Label的位置
-
-        /*
          * 极值Tag有关属性
          */
-        attribute.candleExtremumLabelSize =
+        attribute.extremumTagTextSize =
                 a.getDimension(
                         R.styleable.ChartView_candleExtremumLabelSize,
-                        attribute.candleExtremumLabelSize
+                        attribute.extremumTagTextSize
                 ); // 极值字符大小
 
-        attribute.candleExtremumLableColor =
+        attribute.extremumTagTextColor =
                 a.getColor(
                         R.styleable.ChartView_candleExtremumLableColor,
-                        attribute.candleExtremumLableColor
+                        attribute.extremumTagTextColor
                 );// 极值字符颜色
 
         attribute.extremumTagDrawable =
@@ -612,6 +594,11 @@ public class AttributeRead {
         /*
          * 与标记点有关的属性
          */
+        attribute.markerPointCornerRadius = a.getDimension(
+                R.styleable.ChartView_markerPointCornerRadius,
+                attribute.markerPointCornerRadius
+        );//订单标签主体圆角半径
+
         attribute.markerPointMinMargin = a.getDimension(
                 R.styleable.ChartView_markerPointMinMargin,
                 attribute.markerPointMinMargin
@@ -662,22 +649,6 @@ public class AttributeRead {
                 attribute.markerPointTextColor
         );//标记点文字颜色
 
-        attribute.markerPointColorB = a.getColor(
-                R.styleable.ChartView_markerPointColorB,
-                attribute.markerPointColorB
-        );//B标记点颜色
-
-        attribute.markerPointColorS = a.getColor(
-                R.styleable.ChartView_markerPointColorS,
-                attribute.markerPointColorS
-        );//S标记点颜色
-
-        attribute.markerPointColorT = a.getColor(
-                R.styleable.ChartView_markerPointColorT,
-                attribute.markerPointColorT
-        );//T标记点颜色
-
-
         /*
          *  与loading和error有关的属性
          */
@@ -706,9 +677,7 @@ public class AttributeRead {
         /*
          * 与蜡烛图有关的属性
          */
-        if (attribute instanceof CandleAttribute) {
-            CandleAttribute candleAttribute = (CandleAttribute) attribute;
-
+        if (attribute instanceof CandleAttribute candleAttribute) {
             candleAttribute.timeLineWidth = a.getDimension(
                     R.styleable.ChartView_timeLineWidth,
                     candleAttribute.timeLineWidth
@@ -723,9 +692,7 @@ public class AttributeRead {
         /*
          * 与深度图有关的属性
          */
-        if (attribute instanceof DepthAttribute) {
-            DepthAttribute depthAttribute = (DepthAttribute) attribute;
-
+        if (attribute instanceof DepthAttribute depthAttribute) {
             depthAttribute.polylineWidth = a.getDimension(
                     R.styleable.ChartView_depthLineWidth,
                     depthAttribute.polylineWidth

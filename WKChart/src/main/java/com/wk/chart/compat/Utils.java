@@ -13,6 +13,7 @@ import androidx.annotation.Nullable;
 import androidx.annotation.Size;
 
 import com.wk.chart.entry.IndexConfigEntry;
+import com.wk.chart.enumeration.IndexType;
 import com.wk.chart.formatter.ValueFormatter;
 
 import java.util.Collection;
@@ -20,6 +21,17 @@ import java.util.Collection;
 public class Utils {
 
     private Utils() {
+    }
+
+    /** 判断指标是否使用行情价格坐标。 */
+    public static boolean isPriceIndex(@IndexType int type) {
+        return type == IndexType.CANDLE || type == IndexType.CANDLE_AVERAGE
+                || type == IndexType.OHLC || usesClosePrice(type);
+    }
+
+    /** 分时、折线和面积图以收盘价确定价格范围和锚点。 */
+    public static boolean usesClosePrice(@IndexType int type) {
+        return type == IndexType.TIME_LINE || type == IndexType.LINE || type == IndexType.AREA;
     }
 
     /**

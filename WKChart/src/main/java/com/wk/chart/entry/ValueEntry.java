@@ -28,6 +28,18 @@ public class ValueEntry {
     }
 
     /**
+     * 带符号格式化(精度)
+     *
+     * @param formatter 格式化器
+     * @param scale     精度
+     * @return ValueEntry
+     */
+    public ValueEntry formatFixedSign(ValueFormatter formatter, String sign, int scale) {
+        this.valueFormat = sign + formatter.formatFixed(value, scale);
+        return this;
+    }
+
+    /**
      * 带单位格式化(精度)
      *
      * @param formatter 格式化器

@@ -19,6 +19,8 @@ public abstract class AbsDrawing<T extends AbsRender<?, ?>, A extends AbsModule<
     protected final float[] margin; //边距[left, top, right, bottom]
     protected final int id;//组件ID值
     private boolean initState = false;//是否初始化
+    private boolean layoutReady;
+    private long drawnFrameId = -1;
     protected RectF viewRect; // 绘制区域
     protected T render;//渲染工厂
     protected A chartModule;//模块
@@ -41,6 +43,8 @@ public abstract class AbsDrawing<T extends AbsRender<?, ?>, A extends AbsModule<
      */
     public void onInit(T render, A chartModule) {
         this.initState = true;
+        this.layoutReady = false;
+        this.drawnFrameId = -1;
         this.render = render;
         this.chartModule = chartModule;
         this.viewRect.set(chartModule.getRect());
@@ -57,6 +61,14 @@ public abstract class AbsDrawing<T extends AbsRender<?, ?>, A extends AbsModule<
     public void readyComputation(Canvas canvas, int begin, int end, float[] extremum) {
     }
 
+    /** 可移动元素可在组合指定的顺序中先完成摆放。 */
+    public void preparePlacement(int begin, int end) {
+    }
+
+    public final void preparePlacement(AbsRender<?, ?> owner, int begin, int end) {
+        if (render == owner && hasGeometryInputs()) preparePlacement(begin, end);
+    }
+
     /**
      * 坐标计算
      *
@@ -65,6 +77,10 @@ public abstract class AbsDrawing<T extends AbsRender<?, ?>, A extends AbsModule<
      * @param current 当前循环中的 entry 索引
      */
     public void onComputation(int begin, int end, int current, float[] extremum) {
+    }
+
+    public void computeEntries(int begin, int end, float[] extremum) {
+        for (int i = begin; i < end; i++) onComputation(begin, end, i, extremum);
     }
 
     /**
@@ -98,6 +114,32 @@ public abstract class AbsDrawing<T extends AbsRender<?, ?>, A extends AbsModule<
     public void onLayoutComplete() {
         if (null == chartModule) return;
         viewRect.set(chartModule.getRect());
+        drawnFrameId = -1;
+        layoutReady = true;
+    }
+
+    protected final boolean isGeometryReady() {
+        return layoutReady && render.canQueryGeometry(this, chartModule);
+    }
+
+    protected final boolean hasGeometryInputs() {
+        return isGeometryReady() && render.hasGeometryInputs(chartModule);
+    }
+
+    protected final void markGeometryDrawn() {
+        drawnFrameId = render.getFrameId();
+    }
+
+    protected final boolean isDrawnGeometryReady() {
+        return isGeometryReady() && render.isFrameDrawn(drawnFrameId);
+    }
+
+    protected final boolean isDrawnHitReady() {
+        return isGeometryReady() && render.isHitFrameDrawn(drawnFrameId);
+    }
+
+    public final AbsModule<?> getChartModule() {
+        return chartModule;
     }
 
     /**
@@ -112,6 +154,8 @@ public abstract class AbsDrawing<T extends AbsRender<?, ?>, A extends AbsModule<
      */
     public void resetInit() {
         this.initState = false;
+        this.layoutReady = false;
+        this.drawnFrameId = -1;
     }
 
     /**

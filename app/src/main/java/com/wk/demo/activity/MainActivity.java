@@ -38,7 +38,7 @@ public class MainActivity extends AppCompatActivity implements View.OnClickListe
         this.loadingTips.setVisibility(View.VISIBLE);
         this.realTimeDataBtn.setEnabled(false);
         this.historicalDataBtn.setEnabled(false);
-        DataUtils.loadData(this);
+        DataUtils.loadData(getAssets(), this);
     }
 
     @SuppressLint("NonConstantResourceId")

@@ -6,22 +6,27 @@ import android.graphics.Canvas;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.RectF;
 import android.graphics.Shader;
+
+import androidx.annotation.Nullable;
 
 import com.wk.chart.compat.Utils;
 import com.wk.chart.compat.attribute.CandleAttribute;
 import com.wk.chart.drawing.base.IndexDrawing;
-import com.wk.chart.entry.CandleEntry;
+import com.wk.chart.drawing.base.IndexedPathGeometry;
+import com.wk.chart.drawing.base.PolygonGeometry;
+import com.wk.chart.drawing.candle.CandleGeometry;
 import com.wk.chart.enumeration.IndexType;
-import com.wk.chart.module.AbsModule;
+import com.wk.chart.interfaces.DrawingOutlineProvider;
+import com.wk.chart.module.MainModule;
 import com.wk.chart.render.CandleRender;
 
 /**
  * <p>分时图组件</p>
  */
 
-public class TimeLineDrawing extends IndexDrawing<CandleRender, AbsModule<?>> {
-    private static final String TAG = "TimeLineDrawing";
+public class TimeLineDrawing extends IndexDrawing<CandleRender, MainModule> implements DrawingOutlineProvider {
     private CandleAttribute attribute;//配置文件
     // 分时折线画笔(绘制path 尽量不开抗锯齿)
     private final Paint timelinePaint = new Paint();
@@ -31,79 +36,92 @@ public class TimeLineDrawing extends IndexDrawing<CandleRender, AbsModule<?>> {
     private final Path timelinePath = new Path();
     // 分时阴影绘制路径
     private final Path timeShaderPath = new Path();
-    // 折线路径位置信息
-    private final float[] pathPts = new float[2];
-    // 计算 1 个矩形坐标用的
-    private final float[] candleRectBuffer = new float[8];
-    // 高亮状态
-    private boolean highlightState;
-    // 蜡烛图绘制的实际收首尾X轴坐标点（从首尾两根蜡烛图的中心点算起）
-    private float beginX, endX = 0;
+    private IndexedPathGeometry query;
+    private Path queryFill;
+    private PolygonGeometry polygons;
+    private float[] vertices;
+    private float strokeWidth, miterLimit;
 
     public TimeLineDrawing() {
         super(IndexType.TIME_LINE);
     }
 
     @Override
-    public void onInit(CandleRender render, AbsModule<?> chartModule) {
+    public void onInit(CandleRender render, MainModule chartModule) {
         super.onInit(render, chartModule);
         attribute = render.getAttribute();
 
         timelinePaint.setStrokeWidth(attribute.timeLineWidth);
+        strokeWidth = timelinePaint.getStrokeWidth();
+        miterLimit = timelinePaint.getStrokeMiter();
         timelinePaint.setColor(attribute.timeLineColor);
         timelinePaint.setStyle(Paint.Style.STROKE);
     }
 
     @Override
-    public void readyComputation(Canvas canvas, int begin, int end, float[] extremum) {
-        highlightState = true;
-        beginX = render.getPointX(chartModule.getMatrix(), begin + 0.5f);
-        endX = render.getPointX(chartModule.getMatrix(), end - 1 + 0.5f);
+    public void computeEntries(int begin, int end, float[] extremum) {
+        appendRuns(timelinePath, timeShaderPath, begin, end, begin, end);
+    }
+
+    private int mapVertices(int begin, int end) {
+        vertices = CandleGeometry.ensurePointCapacity(vertices, (end - begin + 1) * 2);
+        return CandleGeometry.mapCloses(render, chartModule, begin, end, vertices);
+    }
+
+    /** 绘制和查询共用首尾延伸规则；行情缺口处不延伸。 */
+    private int setEndpoints(int begin, int end, int visibleBegin, int visibleEnd) {
+        int count = (end - begin + 1) * 2;
+        vertices[0] = begin == visibleBegin && begin != 0 ? viewRect.left : vertices[2];
+        vertices[1] = vertices[3];
+        if (end == visibleEnd && end != render.getAdapter().getCount()) vertices[count - 2] = viewRect.right;
+        return count;
+    }
+
+    private void appendRuns(Path line, Path fill, int begin, int end, int visibleBegin, int visibleEnd) {
+        for (int start = begin; start < end; ) {
+            int stop = mapVertices(start, end);
+            if (stop > start) appendPaths(line, fill, setEndpoints(start, stop, visibleBegin, visibleEnd));
+            start = stop + 1;
+        }
+    }
+
+    private void appendPaths(Path line, Path fill, int count) {
+        line.moveTo(vertices[0], vertices[1]);
+        fill.moveTo(vertices[0], viewRect.bottom);
+        fill.lineTo(vertices[0], vertices[1]);
+        for (int i = 2; i < count; i += 2) {
+            line.lineTo(vertices[i], vertices[i + 1]);
+            fill.lineTo(vertices[i], vertices[i + 1]);
+        }
+        fill.lineTo(vertices[count - 2], viewRect.bottom);
     }
 
     @Override
-    public void onComputation(int begin, int end, int current, float[] extremum) {
-        CandleEntry entry = render.getAdapter().getItem(current);
-        pathPts[0] = current + 0.5f;
-        pathPts[1] = (float) entry.getClose().value;
-        render.mapPoints(chartModule.getMatrix(), pathPts);
-        if (current == begin) {//开始点
-            float left = begin == 0 ? pathPts[0] : viewRect.left;
-            timelinePath.moveTo(left, pathPts[1]);
-            timeShaderPath.moveTo(left, viewRect.bottom);
-            timeShaderPath.lineTo(left, pathPts[1]);
+    public boolean visitGeometry(@Nullable RectF area, Visitor visitor) {
+        if (!hasGeometryInputs() || (polygons != null && polygons.isVisiting())) return true;
+        int begin = render.getBegin();
+        int end = render.getEnd();
+        if (query == null) {
+            query = new IndexedPathGeometry();
+            queryFill = new Path();
         }
-        if (current == end - 1) {//结束点
-            float right = end == render.getAdapter().getCount() ? pathPts[0] : viewRect.right;
-            timelinePath.lineTo(right, pathPts[1]);
-            timeShaderPath.lineTo(right, pathPts[1]);
-            timeShaderPath.lineTo(right, viewRect.bottom);
-        } else {
-            timelinePath.lineTo(pathPts[0], pathPts[1]);
-            timeShaderPath.lineTo(pathPts[0], pathPts[1]);
+        // 包含描边的斜接和零宽描边。
+        if (!query.prepareContinuous(render, chartModule, viewRect, area, begin, end,
+                Math.max(1f, strokeWidth))) return true;
+        int stop = mapVertices(query.begin, query.end);
+        int count = stop > query.begin ? setEndpoints(query.begin, stop, begin, end) : 0;
+        if (stop == query.end && area != null && visitor instanceof PolygonVisitor polygon
+                && PolygonGeometry.isForwardBand(vertices, count, viewRect.bottom)) {
+            if (polygons == null) polygons = new PolygonGeometry();
+            return polygons.visitBand(vertices, count, viewRect.bottom, (strokeWidth == 0f ? 0.5f : strokeWidth * 0.5f),
+                    miterLimit, viewRect, area, polygon);
         }
-        candleRectBuffer[0] = current + render.pointsSpace;
-        candleRectBuffer[2] = current + 1 - render.pointsSpace;
-        candleRectBuffer[4] = current;
-        candleRectBuffer[6] = current + 1;
-        render.mapPoints(chartModule.getMatrix(), candleRectBuffer);
-        // 计算高亮坐标
-        if (render.isHighlight() && highlightState) {
-            final float[] highlightPoint = render.getHighlightPoint();
-            if (candleRectBuffer[4] <= highlightPoint[0] && highlightPoint[0] <= candleRectBuffer[6]) {
-                highlightPoint[0] = pathPts[0];
-                render.getAdapter().setHighlightIndex(current);
-                highlightState = false;
-            } else if (highlightPoint[0] <= beginX) {
-                highlightPoint[0] = beginX;
-                render.getAdapter().setHighlightIndex(begin);
-                highlightState = false;
-            } else if (highlightPoint[0] >= endX) {
-                highlightPoint[0] = endX;
-                render.getAdapter().setHighlightIndex(end - 1);
-                highlightState = false;
-            }
-        }
+        query.path.rewind();
+        queryFill.rewind();
+        if (count != 0) appendPaths(query.path, queryFill, count);
+        if (stop < query.end) appendRuns(query.path, queryFill, stop + 1, query.end, begin, end);
+        return query.visit(viewRect, area, timelinePaint, visitor)
+                && query.visit(viewRect, area, queryFill, null, visitor);
     }
 
     @Override
