@@ -7,7 +7,6 @@ import android.graphics.drawable.Drawable;
 import androidx.annotation.NonNull;
 
 import com.wk.chart.enumeration.DataDisplayType;
-import com.wk.chart.enumeration.ExtremumVisible;
 import com.wk.chart.enumeration.HighLightStyle;
 import com.wk.chart.enumeration.LineStyle;
 import com.wk.chart.enumeration.ModuleLayoutType;
@@ -18,10 +17,13 @@ import com.wk.chart.enumeration.PositionType;
  */
 
 public class BaseAttribute {
+    public static final int EXTREMUM_MAX_VISIBLE = 2;
+    public static final int EXTREMUM_MIN_VISIBLE = 4;
     public final Context context;
 
     public BaseAttribute(@NonNull Context context) {
         this.context = context;
+        markerPointCornerRadius = context.getResources().getDisplayMetrics().density; // 1dp
     }
 
     /**
@@ -95,8 +97,7 @@ public class BaseAttribute {
     public int markerTextColor = 0xffffffff; // MarkerView 字符颜色
     public Paint.Style markerStyle = Paint.Style.FILL_AND_STROKE; //  MarkerView 的style（边框/边框和填充）
     public int axisMarkerPosition = PositionType.AUTO; // axis 轴 MarkerView 位置
-    public int gridMarkerPosition = PositionType.BOTTOM | PositionType.OUTSIDE_VERTICAL;
-// grid 轴 MarkerView 位置
+    public int gridMarkerPosition = PositionType.BOTTOM | PositionType.OUTSIDE_VERTICAL;// grid 轴 MarkerView 位置
 
     /**
      * 与选择器有关的属性
@@ -167,23 +168,15 @@ public class BaseAttribute {
     public float currentScale = 1;// 当前缩放倍数
 
     /**
-     * 极值Label有关属性
-     */
-    public float extremumLabelMarginHorizontal = 16f;//极值Label的水平边距
-    public float extremumLabelMarginVertical = 8f;//极值Label的垂直边距
-    public int extremumLabelPosition = PositionType.END | PositionType.OUTSIDE_VERTICAL;
-    // 极值Label的位置
-
-    /**
      * 极值Tag有关属性
      */
-    public float candleExtremumLabelSize = 26; // 极值字符大小
-    public int candleExtremumLableColor = 0xffffffff; // 极值字符颜色
+    public float extremumTagTextSize = 26; // 极值文字大小
+    public int extremumTagTextColor = 0xffffffff; // 极值文字颜色
     public Drawable extremumTagDrawable = null;//极值标签Drawable
     public float extremumTagDrawableWidth = 0;//极值标签Drawable宽度
     public float extremumTagDrawableHeight = 0;//极值标签Drawable高度
     public float extremumTagDrawableMarginHorizontal = 10;//极值标签Drawable水平margin
-    public int extremumTagDrawableVisible = ExtremumVisible.MAX_VISIBLE;//极值标签的Drawable显示模式
+    public int extremumTagDrawableVisible = EXTREMUM_MAX_VISIBLE;//极值标签的Drawable显示模式
 
     /**
      * 与指标有关的属性
@@ -213,6 +206,7 @@ public class BaseAttribute {
      */
     public float markerPointTextMarginVertical = 8;//标记点文字垂直边距
     public float markerPointTextMarginHorizontal = 12;//标记点文字水平边距
+    public float markerPointCornerRadius;//订单标签主体圆角半径
     public float markerPointMinMargin = 2;//标记点最小边距
     public float markerPointLineWidth = 2;//标记点连接线宽度
     public float markerPointLineDefaultLength = 20;//标记点连接线默认长度
@@ -220,9 +214,6 @@ public class BaseAttribute {
     public float markerPointJointMargin = 6;//标记点接点边距（小圆点距离K线柱的距离）
     public float markerPointTextSize = 20;//标记点文字大小
     public int markerPointTextColor = 0xFFFFFFFF;//标记点文字颜色
-    public int markerPointColorB = 0xFFFF8100;//B标记点颜色
-    public int markerPointColorS = 0xFF00ABFF;//S标记点颜色
-    public int markerPointColorT = 0xFF27BCC4;//T标记点颜色
 
     /**
      * 与loading和error有关的属性

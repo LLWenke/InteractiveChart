@@ -3,25 +3,31 @@ package com.wk.chart.drawing.depth;
 
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.Rect;
+import android.graphics.RectF;
 import android.text.TextPaint;
+
+import com.wk.chart.interfaces.DrawingOutlineProvider;
+import com.wk.chart.drawing.base.PathGeometry;
 
 import com.wk.chart.R;
 import com.wk.chart.compat.FontStyle;
 import com.wk.chart.compat.attribute.DepthAttribute;
 import com.wk.chart.drawing.base.IndexDrawing;
-import com.wk.chart.entry.AbsEntry;
 import com.wk.chart.entry.DepthEntry;
 import com.wk.chart.entry.SelectorItemEntry;
 import com.wk.chart.enumeration.IndexType;
-import com.wk.chart.module.AbsModule;
+import com.wk.chart.module.DepthModule;
 import com.wk.chart.render.DepthRender;
+
+import static com.wk.chart.interfaces.DrawingOutlineProvider.drawOrVisitText;
 
 /**
  * <p>深度图选择器组件</p>
  */
 
-public class DepthSelectorDrawing extends IndexDrawing<DepthRender, AbsModule<AbsEntry>> {
-    private static final String TAG = "DepthSelectorDrawing";
+public class DepthSelectorDrawing extends IndexDrawing<DepthRender, DepthModule> implements DrawingOutlineProvider {
     private DepthAttribute attribute;//配置文件
 
     private final Paint selectorBorderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);//选择器边框画笔
@@ -34,18 +40,20 @@ public class DepthSelectorDrawing extends IndexDrawing<DepthRender, AbsModule<Ab
     private final float[] viewRectBuffer = new float[4]; // 计算选择器矩形坐标用的
     private float[] drawingNonOverlapMargin;//非重叠边距
 
+    private final Rect textBounds = new Rect();
+    private Path queryPath;
+    private PathGeometry geometry;
     private float selectedWidth;//信息选择框的宽度
     private float selectedHeight;//信息选择框的高度
     private SelectorItemEntry[] selectorInfo;//选择器信息集合
     private float selectorBorderOffset;//选择器边框偏移量
-    private final int itemCount = 3;//选择器中的条目数
 
     public DepthSelectorDrawing() {
         super(IndexType.DEPTH);
     }
 
     @Override
-    public void onInit(DepthRender render, AbsModule<AbsEntry> chartModule) {
+    public void onInit(DepthRender render, DepthModule chartModule) {
         super.onInit(render, chartModule);
         attribute = render.getAttribute();
 
@@ -72,17 +80,24 @@ public class DepthSelectorDrawing extends IndexDrawing<DepthRender, AbsModule<Ab
                 labelPaint.getFontMetrics() : valuePaint.getFontMetrics();
 
         selectorBorderOffset = attribute.selectorBorderWidth / 2;
-        selectorInfo = new SelectorItemEntry[itemCount];
-        for (int i = 0; i < itemCount; i++) {
+        selectorInfo = new SelectorItemEntry[3];
+        for (int i = 0; i < selectorInfo.length; i++) {
             selectorInfo[i] = new SelectorItemEntry();
         }
     }
 
     @Override
     public void drawOver(Canvas canvas) {
-        if (!render.isHighlight()) {
-            return;
-        }
+        drawHighlight(canvas, null, null);
+    }
+
+    @Override
+    public boolean visitGeometry(RectF area, Visitor visitor) {
+        return !hasGeometryInputs() || drawHighlight(null, area, visitor);
+    }
+
+    private boolean drawHighlight(Canvas canvas, RectF area, Visitor visitor) {
+        if (!render.hasHighlightEntry()) return true;
         //初始信息
         float textHeight = metrics.descent - metrics.ascent;
         float left;
@@ -100,52 +115,73 @@ public class DepthSelectorDrawing extends IndexDrawing<DepthRender, AbsModule<Ab
             width = Math.max(width, textWidth);
         }
         width += (attribute.selectorPadding * 2 + attribute.selectorIntervalHorizontal);
-        this.selectedWidth = Math.max(selectedWidth, width);
-        this.selectedHeight = selectedHeight > 0 ? selectedHeight : attribute.selectorIntervalVertical *
+        width = Math.max(selectedWidth, width);
+        float height = selectedHeight > 0 ? selectedHeight : attribute.selectorIntervalVertical *
                 (selectorInfo.length + 1) + textHeight * selectorInfo.length;
 
+        if (canvas != null) {
+            selectedWidth = width;
+            selectedHeight = height;
+        }
+
         //负责选择器显示位置
-        left = viewRect.width() / 2 - selectedWidth / 2 - drawingNonOverlapMargin[0];
+        left = viewRect.width() / 2 - width / 2 - drawingNonOverlapMargin[0];
 
         //计算选择器坐标位置
         viewRectBuffer[0] = left;
         viewRectBuffer[1] = top;
-        viewRectBuffer[2] = left + selectedWidth;
-        viewRectBuffer[3] = top + selectedHeight;
+        viewRectBuffer[2] = left + width;
+        viewRectBuffer[3] = top + height;
 
         //绘制选择器外边框
-        canvas.drawRoundRect(viewRectBuffer[0], viewRectBuffer[1], viewRectBuffer[2],
-                viewRectBuffer[3], attribute.selectorRadius, attribute.selectorRadius,
-                selectorBorderPaint);
+        if (!drawPanel(canvas, area, visitor, viewRectBuffer[0], viewRectBuffer[1], viewRectBuffer[2],
+                viewRectBuffer[3], selectorBorderPaint)) return false;
 
         //绘制选择器填充背景
-        canvas.drawRoundRect(viewRectBuffer[0] + selectorBorderOffset, viewRectBuffer[1] + selectorBorderOffset,
+        if (!drawPanel(canvas, area, visitor, viewRectBuffer[0] + selectorBorderOffset, viewRectBuffer[1] + selectorBorderOffset,
                 viewRectBuffer[2] - selectorBorderOffset, viewRectBuffer[3] - selectorBorderOffset,
-                attribute.selectorRadius, attribute.selectorRadius, selectorBackgroundPaint);
+                selectorBackgroundPaint)) return false;
 
         //绘制选择器内容信息
         float y = top + attribute.selectorIntervalVertical + (textHeight - metrics.bottom - metrics.top) / 2;
         for (SelectorItemEntry item : selectorInfo) {
             //绘制label
             float x = viewRectBuffer[0] + attribute.selectorPadding;
-            canvas.drawText(item.getLabel(), x, y, item.getLabelPaint());
+            if (!drawOrVisitText(canvas, area, visitor, null, item.getLabel(), x, y, item.getLabelPaint(), textBounds)) return false;
             //绘制unit
             x = viewRectBuffer[2] - item.getUnitPaint().measureText(item.getUnit())
                     - attribute.selectorPadding;
-            canvas.drawText(item.getUnit(), x, y, item.getUnitPaint());
+            if (!drawOrVisitText(canvas, area, visitor, null, item.getUnit(), x, y, item.getUnitPaint(), textBounds)) return false;
             //绘制value
             x -= item.getValuePaint().measureText(item.getValue());
-            canvas.drawText(item.getValue(), x, y, item.getValuePaint());
+            if (!drawOrVisitText(canvas, area, visitor, null, item.getValue(), x, y, item.getValuePaint(), textBounds)) return false;
             //计算Y轴位置
             y += textHeight + attribute.selectorIntervalVertical;
         }
+        return true;
+    }
+
+    private boolean drawPanel(Canvas canvas, RectF area, Visitor visitor, float left, float top,
+                              float right, float bottom, Paint paint) {
+        float radius = attribute.selectorRadius;
+        if (canvas != null) {
+            canvas.drawRoundRect(left, top, right, bottom, radius, radius, paint);
+            return true;
+        }
+        if (geometry == null) {
+            geometry = new PathGeometry();
+            queryPath = new Path();
+        }
+        queryPath.rewind();
+        queryPath.addRoundRect(left, top, right, bottom, radius, radius, Path.Direction.CW);
+        return geometry.visit(queryPath, paint, null, area, visitor);
     }
 
     /**
      * 装载选择器的内容信息
      */
     private void loadSelectorInfo() {
-        DepthEntry entry = render.getAdapter().getItem(render.getAdapter().getHighlightIndex());
+        DepthEntry entry = render.getAdapter().getItem(render.getHighlightIndex());
         //价格
         selectorInfo[0]
                 .setLabel(attribute.context.getString(R.string.wk_price))

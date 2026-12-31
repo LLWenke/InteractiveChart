@@ -11,8 +11,13 @@ import java.lang.annotation.RetentionPolicy;
  */
 @IntDef({
         IndexType.NONE,
+        IndexType.CUSTOM,
         IndexType.CANDLE,
         IndexType.TIME_LINE,
+        IndexType.CANDLE_AVERAGE,
+        IndexType.OHLC,
+        IndexType.LINE,
+        IndexType.AREA,
         IndexType.VOLUME,
         IndexType.DEPTH,
         IndexType.MACD,
@@ -29,37 +34,27 @@ import java.lang.annotation.RetentionPolicy;
 })
 @Retention(RetentionPolicy.SOURCE)
 public @interface IndexType {
-    int NONE = -1;//无指标
-
-    int CANDLE = 1;//蜡烛图 指标
-
-    int TIME_LINE = 2;//分时图 指标
-
-    int VOLUME = 3;//交易量 指标
-
-    int DEPTH = 4;//深度图 指标
-
-    int MACD = 5;//MACD 指标
-
-    int KDJ = 6;//KDJ 指标
-
-    int RSI = 7;//RSI 指标
-
-    int BOLL = 8;//BOLL 指标
-
-    int CANDLE_MA = 9;//蜡烛图平均线 指标
-
-    int VOLUME_MA = 10;//交易量平均线 指标
-
-    int EMA = 11;//EMA 指标
-
-    int DMI = 12;//DMI 指标
-
-    int WR = 13; //WR 指标
-
-    int SAR = 14; //SAR 指标
-
-    int AVL = 15; //AVL 指标
+    int NONE = -1;        // 无指标
+    int CUSTOM = 0;      // 自定义指标
+    int CANDLE = 1;       // 蜡烛图
+    int TIME_LINE = 2;    // 分时图
+    int CANDLE_AVERAGE = 3; // 平均K
+    int OHLC = 4;         // 美国线
+    int LINE = 5;         // 折线图
+    int AREA = 6;         // 面积图
+    int VOLUME = 7;       // 交易量
+    int DEPTH = 8;        // 深度图
+    int MACD = 9;         // MACD
+    int KDJ = 10;         // KDJ
+    int RSI = 11;         // RSI
+    int BOLL = 12;        // BOLL
+    int CANDLE_MA = 13;   // 蜡烛图平均线
+    int VOLUME_MA = 14;   // 交易量平均线
+    int EMA = 15;         // EMA
+    int DMI = 16;         // DMI
+    int WR = 17;          // WR
+    int SAR = 18;         // SAR
+    int AVL = 19;         // AVL
 }
 
 

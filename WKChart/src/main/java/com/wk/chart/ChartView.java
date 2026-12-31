@@ -6,6 +6,7 @@ import android.content.res.TypedArray;
 import android.graphics.Canvas;
 import android.graphics.RectF;
 import android.util.AttributeSet;
+import android.util.Log;
 import android.view.GestureDetector;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
@@ -13,8 +14,11 @@ import android.view.View;
 import android.widget.OverScroller;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
 import com.wk.chart.adapter.AbsAdapter;
+import com.wk.chart.adapter.CandleAdapter;
+import com.wk.chart.adapter.DepthAdapter;
 import com.wk.chart.compat.GestureMoveAction;
 import com.wk.chart.compat.attribute.AttributeRead;
 import com.wk.chart.compat.attribute.BaseAttribute;
@@ -26,14 +30,11 @@ import com.wk.chart.entry.AbsEntry;
 import com.wk.chart.entry.ViewSizeEntry;
 import com.wk.chart.enumeration.ClickDrawingID;
 import com.wk.chart.enumeration.DelayedTaskID;
-import com.wk.chart.enumeration.IndexType;
-import com.wk.chart.enumeration.ModuleGroup;
 import com.wk.chart.enumeration.ObserverArg;
 import com.wk.chart.enumeration.RenderModel;
 import com.wk.chart.enumeration.TouchMoveType;
 import com.wk.chart.handler.DelayedHandler;
 import com.wk.chart.handler.InteractiveHandler;
-import com.wk.chart.module.AbsModule;
 import com.wk.chart.render.AbsRender;
 import com.wk.chart.render.CandleRender;
 import com.wk.chart.render.DepthRender;
@@ -46,7 +47,7 @@ import java.beans.PropertyChangeListener;
 
 public class ChartView extends View implements DelayedHandler.DelayedWorkListener {
     private static final String TAG = "ChartView";
-    private final int LEFT_LOADING = -1; // 加载中（左）
+    private static final int LEFT_LOADING = -1; // 加载中（左）
     // 视图区域
     private BaseAttribute attribute = null;
     private final RectF viewRect = new RectF();
@@ -69,33 +70,41 @@ public class ChartView extends View implements DelayedHandler.DelayedWorkListene
     private long lastFlingTime = 0L;
     private int lastHighlightIndex = -1; // 上一次高亮的 entry 索引，用于减少回调
 
+    private boolean highlightCallbackPosted;
+    private boolean refreshHighlightCallback;
+    private float highlightTouchX, highlightTouchY;
+    /** 首次挂载前允许绑定数据，分离后暂停监听直到再次挂载。 */
+    private boolean detached;
+    /** 仅供调用方显式安排取消任务，图表手势不设置超时。 */
+    private final Runnable cancelHighlightCallback = () -> onDelayedWork(DelayedTaskID.ID_CANCEL_HIGHLIGHT);
+    private final Runnable highlightCallback = this::dispatchHighlight;
+
     //数据监视器
     private final PropertyChangeListener propertyChangeListener = evt -> {
-        switch ((ObserverArg) evt.getNewValue()) {
-            case NORMAL:
-                loadingComplete(false);
-                break;
-            case ATTR_UPDATE:
-                callHighlight();
+        ObserverArg change = (ObserverArg) evt.getNewValue();
+        switch (change) {
+            case NORMAL -> loadingComplete(false);
+            case ATTR_UPDATE -> {
+                refreshHighlightCallback = render.isHighlight();
                 onAttributeUpdate();
-                break;
-            case FORMAT_UPDATE:
-                callHighlight();
+            }
+            case FORMAT_UPDATE, CONFIG_UPDATE -> {
+                refreshHighlightCallback = render.isHighlight();
                 onViewInit();
-                break;
-            case INIT:
-                callHighlight();
-                onViewInit();
-            case RESET:
-                resetChartState();
-            case ADD:
-                loadingComplete(true);
-            case UPDATE:
+            }
+            case INIT, RESET, ADD, UPDATE -> {
+                if (change == ObserverArg.INIT) {
+                    refreshHighlightCallback = render.isHighlight();
+                    onViewInit();
+                }
+                if (change == ObserverArg.INIT || change == ObserverArg.RESET) resetChartState();
+                if (change != ObserverArg.UPDATE) loadingComplete(true);
                 onDataUpdate();
-                break;
-            case REFRESH:
+            }
+            case REFRESH -> {
+                render.invalidateDataGeometry();
                 postInvalidateOnAnimation();
-                break;
+            }
         }
     };
 
@@ -105,8 +114,13 @@ public class ChartView extends View implements DelayedHandler.DelayedWorkListene
     private final GestureDetector gestureDetector = new GestureDetector(
             getContext(),
             new GestureDetector.SimpleOnGestureListener() {
+                private AbsDrawing<?, ?> hitDrawing;
+                private long hitRevision;
+
                 @Override
                 public boolean onDown(@NonNull MotionEvent e) {
+                    hitDrawing = render.findClickDrawing(e.getX(), e.getY());
+                    hitRevision = render.getHitRevision();
                     return true;
                 }
 
@@ -121,7 +135,12 @@ public class ChartView extends View implements DelayedHandler.DelayedWorkListene
                 @Override
                 public boolean onSingleTapConfirmed(@NonNull MotionEvent e) {
                     boolean consumed = false;
-                    int clickId = getRender().onClick(e.getX(), e.getY());
+                    // 单击确认可能跨过几帧行情动画，仍以触点按下时的画面为准。
+                    AbsDrawing<?, ?> drawing = hitDrawing;
+                    hitDrawing = null;
+                    int clickId = drawing != null && hitRevision == render.getHitRevision()
+                            && render.canQueryGeometry(drawing, drawing.getChartModule())
+                            ? drawing.getId() : ClickDrawingID.ID_NONE;
                     if (null != interactiveHandler && clickId != ClickDrawingID.ID_NONE) {
                         consumed = interactiveHandler.onSingleClick(clickId, e.getX(), e.getY());
                     }
@@ -131,7 +150,6 @@ public class ChartView extends View implements DelayedHandler.DelayedWorkListene
                     }
                     if (!consumed && attribute.onSingleClickSelected) {
                         highlight(e.getX(), e.getY());
-                        postOnlyDelayedWork(DelayedTaskID.ID_CANCEL_HIGHLIGHT, 10000);
                         consumed = true;
                     }
                     return consumed;
@@ -139,7 +157,7 @@ public class ChartView extends View implements DelayedHandler.DelayedWorkListene
 
                 @Override
                 public boolean onScroll(
-                        @NonNull MotionEvent e1,
+                        @Nullable MotionEvent e1,
                         @NonNull MotionEvent e2,
                         float distanceX,
                         float distanceY
@@ -160,7 +178,7 @@ public class ChartView extends View implements DelayedHandler.DelayedWorkListene
 
                 @Override
                 public boolean onFling(
-                        @NonNull MotionEvent e1,
+                        @Nullable MotionEvent e1,
                         @NonNull MotionEvent e2,
                         float velocityX,
                         float velocityY
@@ -227,7 +245,7 @@ public class ChartView extends View implements DelayedHandler.DelayedWorkListene
                     a.getInteger(R.styleable.ChartView_renderModel, RenderModel.CANDLE.ordinal());
             init(a, RenderModel.values()[type]);
         } catch (Exception e) {
-            e.printStackTrace();
+            Log.e(TAG, "Unable to initialize chart attributes", e);
         } finally {
             a.recycle();
         }
@@ -258,15 +276,28 @@ public class ChartView extends View implements DelayedHandler.DelayedWorkListene
         this.renderModel = renderModel;
         this.attribute = render.getAttribute();
         this.scroller = new OverScroller(getContext());
-        DelayedHandler.getInstance().setListener(this);
     }
 
     /**
      * 设置数据适配器
      */
     public void setAdapter(@NonNull AbsAdapter<? extends AbsEntry, ? extends AbsBuildConfig> adapter) {
-        adapter.addDataChangeSupport(propertyChangeListener);
-        ((AbsRender) render).setAdapter(adapter);
+        if (render instanceof CandleRender candle && adapter instanceof CandleAdapter candleAdapter) {
+            bindAdapter(candle, candleAdapter);
+        } else if (render instanceof DepthRender depth && adapter instanceof DepthAdapter depthAdapter) {
+            bindAdapter(depth, depthAdapter);
+        }
+    }
+
+    private <T extends AbsAdapter<?, ?>> void bindAdapter(AbsRender<T, ?> render, T adapter) {
+        T previous = render.getAdapter();
+        if (previous == adapter) return;
+        if (previous != null) {
+            previous.removeDataChangeSupport(propertyChangeListener);
+            cancelHighlight();
+        }
+        if (!detached) adapter.addDataChangeSupport(propertyChangeListener);
+        render.setAdapter(adapter);
     }
 
     /**
@@ -291,23 +322,23 @@ public class ChartView extends View implements DelayedHandler.DelayedWorkListene
     }
 
     /**
-     * 回调高亮监听，用于图表初始化后，通知外部监听重新调整高亮选择器中的显示信息
+     * 绘制完成后通知高亮监听；同一帧内的触点移动只通知最终的命中结果。
      */
-    private void callHighlight() {
-        if (checkReadyState() && render.isHighlight()) {
-            int highlightIndex = render.getAdapter().getHighlightIndex();
-            AbsEntry entry = render.getAdapter().getHighlightEntry();
-            float[] highlightPoint = render.getHighlightPoint();
-            if (entry != null) {
-                if (interactiveHandler != null) {
-                    interactiveHandler.onHighlight(
-                            entry,
-                            highlightIndex,
-                            highlightPoint[0],
-                            highlightPoint[1]
-                    );
-                }
-                lastHighlightIndex = highlightIndex;
+    private void dispatchHighlight() {
+        highlightCallbackPosted = false;
+        if (!checkReadyState() || !render.hasHighlightEntry()) {
+            return;
+        }
+        int index = render.getHighlightIndex();
+        if (refreshHighlightCallback || index != lastHighlightIndex) {
+            lastHighlightIndex = index;
+            boolean refresh = refreshHighlightCallback;
+            refreshHighlightCallback = false;
+            if (interactiveHandler != null) {
+                float[] point = render.getHighlightPoint();
+                interactiveHandler.onHighlight(
+                        render.getAdapter().getItem(index), index,
+                        refresh ? point[0] : highlightTouchX, refresh ? point[1] : highlightTouchY);
             }
         }
     }
@@ -316,16 +347,10 @@ public class ChartView extends View implements DelayedHandler.DelayedWorkListene
      * 高亮处理逻辑（选中了某个item）
      */
     private void highlight(float x, float y) {
+        highlightTouchX = x;
+        highlightTouchY = y;
         render.onHighlight(x, y);
         postInvalidateOnAnimation();
-        int highlightIndex = render.getAdapter().getHighlightIndex();
-        AbsEntry entry = render.getAdapter().getHighlightEntry();
-        if (entry != null && lastHighlightIndex != highlightIndex) {
-            if (interactiveHandler != null) {
-                interactiveHandler.onHighlight(entry, highlightIndex, x, y);
-            }
-            lastHighlightIndex = highlightIndex;
-        }
     }
 
     /**
@@ -341,6 +366,7 @@ public class ChartView extends View implements DelayedHandler.DelayedWorkListene
             interactiveHandler.onCancelHighlight();
         }
         lastHighlightIndex = -1;
+        refreshHighlightCallback = false;
         cancelOnlyDelayedWork(DelayedTaskID.ID_CANCEL_HIGHLIGHT);
     }
 
@@ -573,7 +599,6 @@ public class ChartView extends View implements DelayedHandler.DelayedWorkListene
                 onTouch = false;
                 if (onLongPress) {
                     onLongPress = false;
-                    postOnlyDelayedWork(DelayedTaskID.ID_CANCEL_HIGHLIGHT, 10000);
                 } else if (onDragging) {
                     onDragging = false;
                     computeScroll();
@@ -587,11 +612,33 @@ public class ChartView extends View implements DelayedHandler.DelayedWorkListene
      * 视图重绘
      */
     @Override
-    protected void onDraw(Canvas canvas) {
+    protected void onDraw(@NonNull Canvas canvas) {
         if (checkReadyState()) {
             render.render(canvas);
+            if (render.hasHighlightEntry()) {
+                if (!highlightCallbackPosted &&
+                        (refreshHighlightCallback || render.getHighlightIndex() != lastHighlightIndex)) {
+                    highlightCallbackPosted = post(highlightCallback);
+                }
+            } else {
+                lastHighlightIndex = -1;
+            }
         } else {
+            lastHighlightIndex = -1;
+            if (render != null) render.invalidateFrameGeometry();
             canvas.clipRect(viewRect);
+        }
+    }
+
+    /** 重新挂载时恢复数据监听，并同步分离期间更新的配置。 */
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        if (!detached) return;
+        detached = false;
+        if (render != null && render.getAdapter() != null) {
+            render.getAdapter().addDataChangeSupport(propertyChangeListener);
+            onViewInit();
         }
     }
 
@@ -601,9 +648,15 @@ public class ChartView extends View implements DelayedHandler.DelayedWorkListene
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
+        detached = true;
+        removeCallbacks(cancelHighlightCallback);
+        if (render == null) return;
+        cancelHighlight();
+        render.invalidateFrameGeometry();
+        removeCallbacks(highlightCallback);
+        highlightCallbackPosted = false;
         if (null != render.getAdapter()) {
-            this.render.getAdapter().onDestroy();
-            DelayedHandler.getInstance().onDestroy();
+            render.getAdapter().removeDataChangeSupport(propertyChangeListener);
         }
     }
 
@@ -667,39 +720,15 @@ public class ChartView extends View implements DelayedHandler.DelayedWorkListene
     }
 
     /**
-     * 删除绘制组件
-     *
-     * @param indexType       模块指标类型
-     * @param moduleGroupType 模块组
-     * @param classes         组件
-     */
-    @SafeVarargs
-    public final int removeDrawing(
-            @IndexType int indexType,
-            @ModuleGroup int moduleGroupType,
-            Class<? extends AbsDrawing<?, ?>>... classes
-    ) {
-        int removeCount = 0;
-        AbsModule<?> module = getRender().getModule(indexType, moduleGroupType);
-        if (null == module) {
-            return removeCount;
-        }
-        for (Class<? extends AbsDrawing<?, ?>> cl : classes) {
-            if (module.removeDrawing(cl)) {
-                removeCount++;
-            }
-        }
-        return removeCount;
-    }
-
-    /**
      * 发送唯一性延时任务
      *
      * @param what  延时任务标识
      * @param delay 延时时间（ms）
      */
     public void postOnlyDelayedWork(@DelayedTaskID final int what, final long delay) {
-        DelayedHandler.getInstance().postOnlyDelayedWork(what, delay);
+        if (what != DelayedTaskID.ID_CANCEL_HIGHLIGHT) return;
+        removeCallbacks(cancelHighlightCallback);
+        postDelayed(cancelHighlightCallback, delay);
     }
 
     /**
@@ -708,7 +737,7 @@ public class ChartView extends View implements DelayedHandler.DelayedWorkListene
      * @param what 延时任务标识
      */
     public void cancelOnlyDelayedWork(@DelayedTaskID final int what) {
-        DelayedHandler.getInstance().cancelDelayedWork(what);
+        if (what == DelayedTaskID.ID_CANCEL_HIGHLIGHT) removeCallbacks(cancelHighlightCallback);
     }
 
     /**

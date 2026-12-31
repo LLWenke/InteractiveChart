@@ -12,7 +12,8 @@ import java.lang.annotation.RetentionPolicy;
 @IntDef({
         ModuleGroup.MAIN,
         ModuleGroup.INDEX,
-        ModuleGroup.FLOAT
+        ModuleGroup.FLOAT,
+        ModuleGroup.TAG
 })
 @Retention(RetentionPolicy.SOURCE)
 public @interface ModuleGroup {
@@ -21,6 +22,8 @@ public @interface ModuleGroup {
     int INDEX = 1;// 指标
 
     int FLOAT = 2;// 浮动
+
+    int TAG = 3;// 标签
 }
 
 

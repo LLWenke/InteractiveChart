@@ -4,32 +4,33 @@ package com.wk.chart.drawing.depth;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Rect;
+import android.graphics.RectF;
 import android.text.TextPaint;
+
+import com.wk.chart.interfaces.DrawingOutlineProvider;
+
+import static com.wk.chart.interfaces.DrawingOutlineProvider.drawOrVisitText;
 
 import com.wk.chart.compat.FontStyle;
 import com.wk.chart.compat.Utils;
 import com.wk.chart.compat.attribute.DepthAttribute;
 import com.wk.chart.drawing.base.IndexDrawing;
-import com.wk.chart.entry.AbsEntry;
 import com.wk.chart.entry.DepthEntry;
 import com.wk.chart.entry.ValueEntry;
 import com.wk.chart.enumeration.DepthGridStyle;
 import com.wk.chart.enumeration.IndexType;
-import com.wk.chart.module.AbsModule;
+import com.wk.chart.module.DepthModule;
 import com.wk.chart.render.DepthRender;
 
 /**
  * <p>深度图grid轴组件</p>
  */
 
-public class DepthGridDrawing extends IndexDrawing<DepthRender, AbsModule<AbsEntry>> {
-    private static final String TAG = "DepthGridDrawing";
+public class DepthGridDrawing extends IndexDrawing<DepthRender, DepthModule> implements DrawingOutlineProvider {
     //配置文件
     private DepthAttribute attribute;
     // Grid 轴标签的画笔
     private final TextPaint gridLabelPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-    // Grid 轴网格线画笔
-    private final Paint gridPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     //用于测量文字的实际占用区域
     private final Rect rect = new Rect();
     //坐标点
@@ -37,7 +38,7 @@ public class DepthGridDrawing extends IndexDrawing<DepthRender, AbsModule<AbsEnt
     //深度盘口的两条买卖的价格数据
     private final ValueEntry[] depthGap = new ValueEntry[2];
     //当前entry的类型
-    private int previousType = -1;
+    private final Rect textBounds = new Rect();
     //区域宽度,gridLabel的 Grid 轴坐标
     private float regionWidth, gridLabelY;
 
@@ -46,7 +47,7 @@ public class DepthGridDrawing extends IndexDrawing<DepthRender, AbsModule<AbsEnt
     }
 
     @Override
-    public void onInit(DepthRender render, AbsModule<AbsEntry> chartModule) {
+    public void onInit(DepthRender render, DepthModule chartModule) {
         super.onInit(render, chartModule);
         attribute = render.getAttribute();
 
@@ -54,10 +55,6 @@ public class DepthGridDrawing extends IndexDrawing<DepthRender, AbsModule<AbsEnt
         gridLabelPaint.setTextSize(attribute.labelSize);
         gridLabelPaint.setColor(attribute.labelColor);
         gridLabelPaint.setTextAlign(Paint.Align.CENTER);
-
-        gridPaint.setStyle(Paint.Style.STROKE);
-        gridPaint.setStrokeWidth(attribute.lineWidth);
-        gridPaint.setColor(attribute.labelColor);
 
         Utils.measureTextArea(gridLabelPaint, rect);
     }
@@ -69,10 +66,15 @@ public class DepthGridDrawing extends IndexDrawing<DepthRender, AbsModule<AbsEnt
     }
 
     @Override
-    public void onComputation(int begin, int end, int current, float[] extremum) {
-        //盘口样式
-        if (attribute.depthGridStyle == DepthGridStyle.GAP_STYLE) {
-            DepthEntry entry = render.getAdapter().getItem(current);
+    public void computeEntries(int begin, int end, float[] extremum) {
+        if (attribute.depthGridStyle == DepthGridStyle.GAP_STYLE) computeGap(begin, end);
+    }
+
+    private void computeGap(int begin, int end) {
+        int previousType = -1;
+        depthGap[0] = depthGap[1] = null;
+        for (int i = begin; i < end; i++) {
+            DepthEntry entry = render.getAdapter().getItem(i);
             if (previousType != entry.getType()) {
                 previousType = entry.getType();
                 depthGap[previousType] = entry.getPrice();
@@ -82,33 +84,44 @@ public class DepthGridDrawing extends IndexDrawing<DepthRender, AbsModule<AbsEnt
 
     @Override
     public void onDraw(Canvas canvas, int begin, int end, float[] extremum) {
+        drawLabels(canvas, null, null, begin, end);
+    }
+
+    @Override
+    public boolean visitGeometry(RectF area, Visitor visitor) {
+        return !hasGeometryInputs() || drawLabels(null, area, visitor, render.getBegin(), render.getEnd());
+    }
+
+    private boolean drawLabels(Canvas canvas, RectF area, Visitor visitor, int begin, int end) {
         //绘制盘口价格或者刻度值（取决于depthGridStyle）
         if (attribute.depthGridStyle == DepthGridStyle.GAP_STYLE) {
+            if (canvas == null) computeGap(begin, end);
             for (int i = 0; i < depthGap.length; i++) {
+                if (depthGap[i] == null) continue;
                 pointCache[0] = (float) depthGap[i].value;
-                render.mapPoints(render.getMainModule().getMatrix(), pointCache);
+                render.mapPoints(chartModule.getMatrix(), pointCache);
                 float textCentre = gridLabelPaint.measureText(depthGap[i].valueFormat) / 2f;
                 float left = viewRect.left + textCentre;
                 float right = viewRect.right - textCentre;
-                pointCache[0] += ((i & 1) == 0 ? -textCentre - render.getMainModule().getXOffset()
-                        : textCentre + render.getMainModule().getXOffset());
+                pointCache[0] += ((i & 1) == 0 ? -textCentre - chartModule.getXOffset()
+                        : textCentre + chartModule.getXOffset());
                 if (pointCache[0] < left) {
                     pointCache[0] = left;
                 } else if (pointCache[0] > right) {
                     pointCache[0] = right;
                 }
-                canvas.drawText(depthGap[i].valueFormat, pointCache[0], gridLabelY, gridLabelPaint);
+                if (!drawOrVisitText(canvas, area, visitor, null, depthGap[i].valueFormat, pointCache[0], gridLabelY, gridLabelPaint, textBounds)) return false;
             }
         } else {
             String value;
             //绘制最小值
             value = chartModule.getMinX().valueFormat;
             pointCache[0] = viewRect.left + gridLabelPaint.measureText(value) / 2f;
-            canvas.drawText(value, pointCache[0], gridLabelY, gridLabelPaint);
+            if (!drawOrVisitText(canvas, area, visitor, null, value, pointCache[0], gridLabelY, gridLabelPaint, textBounds)) return false;
             //绘制最大值
             value = chartModule.getMaxX().valueFormat;
             pointCache[0] = viewRect.right - gridLabelPaint.measureText(value) / 2f;
-            canvas.drawText(value, pointCache[0], gridLabelY, gridLabelPaint);
+            if (!drawOrVisitText(canvas, area, visitor, null, value, pointCache[0], gridLabelY, gridLabelPaint, textBounds)) return false;
             for (int i = 1; i < attribute.gridCount; i++) {
                 float x = viewRect.left + i * regionWidth;
                 pointCache[0] = x - (i > (attribute.gridCount >> 1) ? chartModule.getXOffset() :
@@ -118,9 +131,10 @@ public class DepthGridDrawing extends IndexDrawing<DepthRender, AbsModule<AbsEnt
                         render.getAdapter().getScale().getQuoteScale()
                 );
                 pointCache[0] = x;
-                canvas.drawText(value, pointCache[0], gridLabelY, gridLabelPaint);
+                if (!drawOrVisitText(canvas, area, visitor, null, value, pointCache[0], gridLabelY, gridLabelPaint, textBounds)) return false;
             }
         }
+        return true;
     }
 
     @Override

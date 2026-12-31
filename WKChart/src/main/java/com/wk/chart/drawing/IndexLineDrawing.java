@@ -6,24 +6,28 @@ import android.annotation.SuppressLint;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.RectF;
 
 import com.wk.chart.compat.attribute.CandleAttribute;
 import com.wk.chart.drawing.base.IndexDrawing;
+import com.wk.chart.drawing.base.IndexedPathGeometry;
+import com.wk.chart.interfaces.DrawingOutlineProvider;
 import com.wk.chart.entry.IndexConfigEntry;
 import com.wk.chart.entry.ValueEntry;
 import com.wk.chart.enumeration.IndexType;
-import com.wk.chart.module.AbsModule;
+import com.wk.chart.module.IndexModule;
 import com.wk.chart.render.CandleRender;
 
 /**
  * <p>指标线组件</p>
  */
 
-public class IndexLineDrawing extends IndexDrawing<CandleRender, AbsModule<?>> {
+public class IndexLineDrawing extends IndexDrawing<CandleRender, IndexModule<?>> implements DrawingOutlineProvider {
     private CandleAttribute attribute;//配置文件
     private final Paint centerLinePaint = new Paint(); //中心线画笔
     private final float[] pathPts = new float[2]; // 折线路径位置信息
     private final float[] gridBuffer = new float[2]; //grid轴坐标
+    private IndexedPathGeometry query;
     private Paint[] paints;//画笔数组
     private Path[] paths;//绘制路径数组
 
@@ -32,7 +36,7 @@ public class IndexLineDrawing extends IndexDrawing<CandleRender, AbsModule<?>> {
     }
 
     @Override
-    public void onInit(CandleRender render, AbsModule<?> chartModule) {
+    public void onInit(CandleRender render, IndexModule<?> chartModule) {
         super.onInit(render, chartModule);
         attribute = render.getAttribute();
 
@@ -64,7 +68,7 @@ public class IndexLineDrawing extends IndexDrawing<CandleRender, AbsModule<?>> {
 
     @Override
     public void onComputation(int begin, int end, int current, float[] extremum) {
-        ValueEntry[] values = render.getAdapter().getItem(current).getLineIndex(indexType);
+        ValueEntry[] values = render.getAdapter().getItem(current).getIndex(indexType);
         if (null == values || null == paths) {
             return;
         }
@@ -75,16 +79,65 @@ public class IndexLineDrawing extends IndexDrawing<CandleRender, AbsModule<?>> {
             if (null == entry) {
                 continue;
             }
-            pathPts[0] = current + 0.5f;
-            pathPts[1] = (float) entry.value;
-            render.mapPoints(chartModule.getMatrix(), pathPts);
-            Path path = paths[i];
-            if (path.isEmpty()) {
-                path.moveTo(pathPts[0], pathPts[1]);
-            } else {
-                path.lineTo(pathPts[0], pathPts[1]);
-            }
+            append(paths[i], entry, current);
         }
+    }
+
+    private void append(Path path, ValueEntry entry, int index) {
+        pathPts[0] = index + 0.5f;
+        pathPts[1] = (float) entry.value;
+        render.mapPoints(chartModule.getMatrix(), pathPts);
+        if (path.isEmpty()) path.moveTo(pathPts[0], pathPts[1]);
+        else path.lineTo(pathPts[0], pathPts[1]);
+    }
+
+    private ValueEntry getValue(int index, int series) {
+        ValueEntry[] values = render.getAdapter().getItem(index).getIndex(indexType);
+        return values != null && series < values.length ? values[series] : null;
+    }
+
+    private boolean hasCenterLine() {
+        return indexType == IndexType.WR || indexType == IndexType.RSI || indexType == IndexType.KDJ;
+    }
+
+    private float mapCenterY(float min, float max) {
+        gridBuffer[0] = 0;
+        gridBuffer[1] = (min + max) / 2f;
+        render.mapPoints(chartModule.getMatrix(), gridBuffer);
+        return gridBuffer[1];
+    }
+
+    @Override
+    public boolean visitGeometry(RectF area, Visitor visitor) {
+        if (!hasGeometryInputs() || paints == null) return true;
+        if (query == null) query = new IndexedPathGeometry();
+        int begin = render.getBegin(), end = render.getEnd();
+        if (!query.prepare(render, chartModule, viewRect, area, begin, end, attribute.lineWidth)) return true;
+        if (hasCenterLine()) {
+            float[] extremum = chartModule.getViewport().getExtremum();
+            float y = mapCenterY(extremum[1], extremum[3]);
+            float half = Math.max(centerLinePaint.getStrokeWidth(), 1f) / 2f;
+            if (!DrawingOutlineProvider.visitRect(area, visitor, viewRect.left, Math.max(viewRect.top, y - half),
+                    viewRect.right, Math.min(viewRect.bottom, y + half))) return false;
+        }
+        for (int series = 0; series < paints.length; series++) {
+            query.path.rewind();
+            // 跨缺值的线段也可能横穿查询区，取两端最近的有效点。
+            for (int i = query.begin - 1; i >= begin; i--) {
+                ValueEntry value = getValue(i, series);
+                if (value == null) continue;
+                append(query.path, value, i);
+                break;
+            }
+            for (int i = query.begin; i < end; i++) {
+                ValueEntry value = getValue(i, series);
+                if (value == null) continue;
+                append(query.path, value, i);
+                if (i >= query.end) break;
+            }
+            if (!query.visit(viewRect, area, paints[series], visitor)) return false;
+        }
+        return true;
     }
 
     @SuppressLint("SwitchIntDef")
@@ -96,22 +149,9 @@ public class IndexLineDrawing extends IndexDrawing<CandleRender, AbsModule<?>> {
         canvas.save();
         canvas.clipRect(viewRect);
         //为指定的指标绘制中心线
-        switch (indexType) {
-            case IndexType.WR:
-            case IndexType.RSI:
-            case IndexType.KDJ:
-                gridBuffer[0] = 0;
-                gridBuffer[1] = (extremum[3] + extremum[1]) / 2;
-                render.mapPoints(chartModule.getMatrix(), gridBuffer);
-                canvas.drawLine(viewRect.left, gridBuffer[1], viewRect.right, gridBuffer[1], centerLinePaint);
-                break;
-            case IndexType.BOLL:
-            case IndexType.AVL:
-            case IndexType.CANDLE_MA:
-            case IndexType.DMI:
-            case IndexType.EMA:
-            case IndexType.VOLUME_MA:
-                break;
+        if (hasCenterLine()) {
+            float y = mapCenterY(extremum[1], extremum[3]);
+            canvas.drawLine(viewRect.left, y, viewRect.right, y, centerLinePaint);
         }
         //绘制指标线
         for (int i = 0; i < paints.length; i++) {

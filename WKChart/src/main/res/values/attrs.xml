@@ -385,6 +385,8 @@
         <attr name="breathingLampAutoTwinkleInterval" format="integer" />
 
         <!--  与标记点有关的属性 -->
+        <!--  订单标签主体圆角半径 -->
+        <attr name="markerPointCornerRadius" format="dimension" />
         <!--  标记点最小边距 -->
         <attr name="markerPointMinMargin" format="dimension" />
         <!--  标记点文字垂直边距 -->
@@ -403,10 +405,6 @@
         <attr name="markerPointTextSize" format="dimension" />
         <!--  标记点文字颜色 -->
         <attr name="markerPointTextColor" format="color" />
-        <!--  B标记点颜色 -->
-        <attr name="markerPointColorB" format="color" />
-        <!--  S标记点颜色 -->
-        <attr name="markerPointColorS" format="color" />
         <!--  T标记点颜色 -->
         <attr name="markerPointColorT" format="color" />
 

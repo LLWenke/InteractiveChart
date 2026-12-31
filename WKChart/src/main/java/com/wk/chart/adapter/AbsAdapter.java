@@ -22,7 +22,8 @@ import java.beans.PropertyChangeSupport;
 import java.util.ArrayList;
 import java.util.List;
 
-public abstract class AbsAdapter<T extends AbsEntry, F extends AbsBuildConfig> implements Handler.Callback, WorkThread.WorkCallBack<BuildData<T, F>>, ChartAnimator.AnimationListener<T> {
+public abstract class AbsAdapter<T extends AbsEntry, F extends AbsBuildConfig> implements Handler.Callback,
+        WorkThread.WorkCallBack<BuildData<T, F>>, ChartAnimator.AnimationListener<T> {
     private final PropertyChangeSupport dataChangeSupport;//数据状态监听器
     private final DateFormatter dateFormatter;//日期格式化工具
     private final ValueFormatter valueFormatter;//数值格式化工具
@@ -32,10 +33,9 @@ public abstract class AbsAdapter<T extends AbsEntry, F extends AbsBuildConfig> i
     private F buildConfig; // 构建配置信息
     private WorkThread<BuildData<T, F>> workThread;//异步任务处理线程
     private List<T> renderData;//数据列表（渲染）
-    protected int maxYIndex;// Y 轴上entry的最高值索引
-    protected int minYIndex;//Y 轴上entry的最低值索引
-    private int highlightIndex;//高亮的 entry 索引
     private int dataSize;//数据大小
+    private boolean animationEnabled = true;
+    private BuildData<T, F> animationBuild; // 等待构建的最新末根
     private boolean liveState = true;//adapter存活状态
 
     AbsAdapter(@NonNull F buildConfig) {
@@ -46,39 +46,16 @@ public abstract class AbsAdapter<T extends AbsEntry, F extends AbsBuildConfig> i
         this.valueFormatter = new ValueFormatter();
         this.animator = new ChartAnimator<>(this, 400);
         this.uiHandler = new Handler(Looper.getMainLooper(), this);
-        this.scale = new ScaleEntry(0, 0, "", "");
+        this.scale = new ScaleEntry(0, 0, 0);
     }
 
     AbsAdapter(@NonNull AbsAdapter<T, F> absAdapter) {
         this(absAdapter.getBuildConfig());
         this.renderData.addAll(absAdapter.renderData);
-        this.maxYIndex = absAdapter.maxYIndex;
-        this.minYIndex = absAdapter.minYIndex;
-        this.highlightIndex = absAdapter.highlightIndex;
         this.dataSize = renderData.size();
         this.setScale(absAdapter.getScale().getBaseScale(), absAdapter.getScale().getQuoteScale(),
-                absAdapter.getScale().getBaseUnit(), absAdapter.getScale().getQuoteUnit());
-    }
-
-    /**
-     * 获取最大值下标
-     */
-    public int getMaxYIndex() {
-        return maxYIndex;
-    }
-
-    /**
-     * 获取最小值下标
-     */
-    public int getMinYIndex() {
-        return minYIndex;
-    }
-
-    /**
-     * 获取高亮值下标
-     */
-    public int getHighlightIndex() {
-        return highlightIndex;
+                absAdapter.getScale().getQuantifyScale(), absAdapter.getScale().getBaseUnit(),
+                absAdapter.getScale().getQuoteUnit());
     }
 
     /**
@@ -86,20 +63,6 @@ public abstract class AbsAdapter<T extends AbsEntry, F extends AbsBuildConfig> i
      */
     public int getLastPosition() {
         return getCount() > 0 ? getCount() - 1 : 0;
-    }
-
-    public void setHighlightIndex(int highlightIndex) {
-        if (highlightIndex < 0) {
-            this.highlightIndex = 0;
-        } else if (highlightIndex >= getCount()) {
-            this.highlightIndex = getLastPosition();
-        } else {
-            this.highlightIndex = highlightIndex;
-        }
-    }
-
-    public T getHighlightEntry() {
-        return getItem(highlightIndex);
     }
 
     /**
@@ -123,13 +86,14 @@ public abstract class AbsAdapter<T extends AbsEntry, F extends AbsBuildConfig> i
     /**
      * 设置精度
      *
-     * @param baseScale  Base精度
-     * @param quoteScale quote精度
-     * @param baseUnit   Base单位
-     * @param quoteUnit  quote单位
+     * @param baseScale     Base精度
+     * @param quoteScale    quote精度
+     * @param quantifyScale 量化精度
+     * @param baseUnit      Base单位
+     * @param quoteUnit     quote单位
      */
-    public final void setScale(int baseScale, int quoteScale, String baseUnit, String quoteUnit) {
-        this.scale.reset(baseScale, quoteScale, baseUnit, quoteUnit);
+    public final void setScale(int baseScale, int quoteScale, int quantifyScale, String baseUnit, String quoteUnit) {
+        this.scale.reset(baseScale, quoteScale, quantifyScale, baseUnit, quoteUnit);
     }
 
     /**
@@ -159,18 +123,13 @@ public abstract class AbsAdapter<T extends AbsEntry, F extends AbsBuildConfig> i
         stopAsyTask();
         this.buildConfig = buildConfig;
         if (getCount() == 0) return;
-        onAsyTask(buildConfig, cloneDataList(), ObserverArg.INIT, 0);
+        onAsyTask(buildConfig, cloneDataList(), ObserverArg.CONFIG_UPDATE, 0);
     }
 
     /**
      * 构建数据
      */
     abstract void buildData(@NonNull F buildConfig, @NonNull List<T> data, int startPosition);
-
-    /**
-     * 在给定的范围内，计算最大值和最小值
-     */
-    public abstract void calculateMinAndMax(int start, int end);
 
     /**
      * 获取数据数量
@@ -200,11 +159,11 @@ public abstract class AbsAdapter<T extends AbsEntry, F extends AbsBuildConfig> i
      * @return 克隆数据源
      */
     private ArrayList<T> cloneDataList() {
-        try {
-            return (ArrayList<T>) ((ArrayList<T>) renderData).clone();
-        } catch (Exception ignored) {
-            return new ArrayList<>();
-        }
+        return new ArrayList<>(getBuildSource());
+    }
+
+    private List<T> getBuildSource() {
+        return animationBuild == null ? renderData : animationBuild.getData();
     }
 
     /**
@@ -236,7 +195,8 @@ public abstract class AbsAdapter<T extends AbsEntry, F extends AbsBuildConfig> i
     public synchronized void clearData() {
         stopAnimator();
         stopAsyTask();
-        this.renderData.clear();
+        this.animationBuild = null;
+        this.renderData = new ArrayList<>();
         this.dataSize = 0;
         notifyDataSetChanged(ObserverArg.RESET);
     }
@@ -275,7 +235,7 @@ public abstract class AbsAdapter<T extends AbsEntry, F extends AbsBuildConfig> i
             notifyDataSetChanged(ObserverArg.NORMAL);
         } else {
             stopAnimator();
-            data.addAll(renderData);
+            data.addAll(getBuildSource());
             onAsyTask(buildConfig, data, ObserverArg.ADD, 0);
         }
     }
@@ -288,7 +248,7 @@ public abstract class AbsAdapter<T extends AbsEntry, F extends AbsBuildConfig> i
             notifyDataSetChanged(ObserverArg.NORMAL);
         } else {
             stopAnimator();
-            data.addAll(0, renderData);
+            data.addAll(0, getBuildSource());
             onAsyTask(buildConfig, data, ObserverArg.ADD, getLastPosition());
         }
     }
@@ -311,24 +271,32 @@ public abstract class AbsAdapter<T extends AbsEntry, F extends AbsBuildConfig> i
      * @param position 索引值
      */
     public void changeItem(int position, T data) {
-        if (null != data && position >= 0 && position < getCount()) {
-            ArrayList<T> copyList = cloneDataList();
-            copyList.set(position, data);
-            this.animator.startAnimator(renderData, copyList, position);
+        if (data == null || position < 0 || position >= getCount()) return;
+
+        ArrayList<T> target = cloneDataList();
+        target.set(position, data);
+        if (animationEnabled && position == getLastPosition() && supportsAnimation()) {
+            animationBuild = new BuildData<>(buildConfig, target, ObserverArg.REFRESH, position);
+            getWorkThread().post(animationBuild, task -> buildAndSend(task, true));
+        } else {
+            stopAnimator();
+            onAsyTask(buildConfig, target, ObserverArg.REFRESH, position);
         }
     }
 
+    public void setAnimationEnabled(boolean enabled) {
+        animationEnabled = enabled;
+        if (!enabled) stopAnimator();
+    }
 
-    /**
-     * 动画执行中
-     *
-     * @param position 动画位置
-     * @param newList  新数据列表
-     *
-     */
+    boolean supportsAnimation() {
+        return false;
+    }
+
     @Override
     public void onAnimation(int position, List<T> newList) {
-        onAsyTask(buildConfig, newList, ObserverArg.REFRESH, position);
+        this.renderData = newList;
+        animationRefresh();
     }
 
     /**
@@ -357,9 +325,14 @@ public abstract class AbsAdapter<T extends AbsEntry, F extends AbsBuildConfig> i
      */
     @Override
     public void onWork(BuildData<T, F> data) {
+        buildAndSend(data, false);
+    }
+
+    private void buildAndSend(BuildData<T, F> data, boolean animate) {
         buildData(data.getBuildConfig(), data.getData(), data.getStartPosition());
         Message message = Message.obtain();
         message.obj = data;
+        message.arg1 = animate ? 1 : 0;
         this.uiHandler.sendMessage(message);
     }
 
@@ -370,9 +343,21 @@ public abstract class AbsAdapter<T extends AbsEntry, F extends AbsBuildConfig> i
     public boolean handleMessage(Message msg) {
         if (msg.obj instanceof BuildData) {
             BuildData<T, F> buildData = (BuildData<T, F>) msg.obj;
+            List<T> data = buildData.getData();
+            int position = buildData.getStartPosition();
+            if (msg.arg1 == 1) {
+                if (buildData != animationBuild) return true;
+                animationBuild = null;
+                if (animationEnabled && position == getLastPosition() && data.size() == getCount()
+                        && getItem(position) != data.get(position)) {
+                    this.buildConfig = buildData.getBuildConfig();
+                    animator.startAnimator(renderData, data, position);
+                    return true;
+                }
+            }
             this.buildConfig = buildData.getBuildConfig();
-            this.renderData = buildData.getData();
-            this.dataSize = renderData.size();
+            this.renderData = data;
+            this.dataSize = data.size();
             notifyDataSetChanged(buildData.getObserverArg());
         }
         return true;
@@ -381,11 +366,14 @@ public abstract class AbsAdapter<T extends AbsEntry, F extends AbsBuildConfig> i
     /**
      * 开启异步任务
      */
-    private void onAsyTask(@NonNull final F buildConfig, @NonNull final List<T> data, @NonNull final ObserverArg arg, @NonNull Integer startPosition) {
-        if (null == workThread) {
-            this.workThread = new WorkThread<>();
-        }
-        this.workThread.post(new BuildData<>(buildConfig, data, arg, startPosition), this);
+    private void onAsyTask(@NonNull F buildConfig, @NonNull List<T> data, @NonNull ObserverArg arg, int startPosition) {
+        animationBuild = null;
+        getWorkThread().post(new BuildData<>(buildConfig, data, arg, startPosition), this);
+    }
+
+    private WorkThread<BuildData<T, F>> getWorkThread() {
+        if (workThread == null) workThread = new WorkThread<>();
+        return workThread;
     }
 
     /**
@@ -404,9 +392,7 @@ public abstract class AbsAdapter<T extends AbsEntry, F extends AbsBuildConfig> i
      * 停止动画
      */
     void stopAnimator() {
-        if (animator.isRunning()) {
-            this.animator.end();
-        }
+        if (animator.isRunning()) animator.end();
     }
 
     /**
@@ -441,6 +427,7 @@ public abstract class AbsAdapter<T extends AbsEntry, F extends AbsBuildConfig> i
         stopAnimator();
         stopAsyTask();
         this.liveState = false;
+        this.animationBuild = null;
         if (null != workThread) {
             this.workThread.destroyThread();
             this.workThread = null;

@@ -7,15 +7,13 @@ import com.wk.utils.NumberUtils;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.util.Collections;
 import java.util.Date;
-import java.util.List;
 
 /**
  * <p>DepthEntry</p>
  */
 
-public class DepthEntry extends AbsEntry {
+public class DepthEntry extends IndexEntry {
     private final ValueEntry price;// 价格
     private final ValueEntry amount;// 交易量
     private final ValueEntry totalAmount;// 总交易量
@@ -97,8 +95,4 @@ public class DepthEntry extends AbsEntry {
         return type;
     }
 
-    @Override
-    public List<ValueEntry> getAnimatorEntry() {
-        return Collections.emptyList();
-    }
 }

@@ -4,71 +4,86 @@ import android.animation.ValueAnimator;
 
 import androidx.annotation.NonNull;
 
-import com.wk.chart.compat.Utils;
 import com.wk.chart.entry.ValueEntry;
 import com.wk.chart.interfaces.IAnimator;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 
 public class ChartAnimator<T extends IAnimator> extends ValueAnimator
         implements ValueAnimator.AnimatorUpdateListener {
-    private final List<Double> endValues;
+    private final List<ValueEntry> targets = new ArrayList<>();
+    private double[] values = new double[0]; // 每项的起点和终点
     private final AnimationListener<T> animationListener;
     private List<T> newList;
     private int position;
-    private T beginDate;
-    private T endData;
 
     public ChartAnimator(@NonNull AnimationListener<T> animationListener, long duration) {
         this.animationListener = animationListener;
-        this.endValues = new ArrayList<>();
         setDuration(duration);
         setFloatValues(0, 1);
         addUpdateListener(this);
     }
 
     public void startAnimator(List<T> oldList, List<T> newList, int position) {
+        if (isRunning()) cancel();
+        else clearAnimationData();
         this.position = position;
-        this.newList = newList;
-        T beginDate = oldList.get(position);
-        T endData = newList.get(position);
-        if (Utils.listIsEmpty(beginDate.getAnimatorEntry())
-                || Utils.listIsEmpty(endData.getAnimatorEntry())
-                || getDuration() == 0L) {
+        if (getDuration() != 0L) {
+            Map<Integer, ValueEntry[]> previous = oldList.get(position).getAnimatableValues();
+            for (Map.Entry<Integer, ValueEntry[]> group : newList.get(position).getAnimatableValues().entrySet()) {
+                addValues(previous.get(group.getKey()), group.getValue());
+            }
+        }
+        if (targets.isEmpty()) {
             this.animationListener.onAnimation(position, newList);
-            return;
-        }
-//        Log.e("新动画", "-------------------------------");
-        if (isRunning()) {
-            cancel();
-            this.beginDate = this.endData;
         } else {
-            this.beginDate = beginDate;
+            this.newList = newList;
+            start();
         }
-        this.endData = endData;
-        this.endValues.clear();
-        start();
+    }
+
+    @Override
+    public void cancel() {
+        clearAnimationData();
+        super.cancel();
+    }
+
+    private void addValues(ValueEntry[] previous, ValueEntry[] next) {
+        if (previous == null || next == null) return;
+        for (int i = 0, size = Math.min(previous.length, next.length); i < size; i++) {
+            ValueEntry begin = previous[i];
+            ValueEntry end = next[i];
+            if (begin == null || end == null || !Double.isFinite(end.value - begin.value)) continue;
+            int offset = targets.size() * 2;
+            if (offset == values.length) values = Arrays.copyOf(values, Math.max(16, offset * 2));
+            values[offset] = begin.value;
+            values[offset + 1] = end.value;
+            targets.add(end);
+        }
     }
 
     @Override
     public void onAnimationUpdate(ValueAnimator animation) {
-        if (animation.getAnimatedFraction() == 0f) return;
-        List<ValueEntry> beginAnimator = beginDate.getAnimatorEntry();
-        List<ValueEntry> endAnimator = endData.getAnimatorEntry();
-        int size = Math.min(beginAnimator.size(), endAnimator.size());
-        boolean isInit = endValues.isEmpty();
-        for (int i = 0; i < size; i++) {
-            ValueEntry begin = beginAnimator.get(i);
-            ValueEntry end = endAnimator.get(i);
-            if (isInit) endValues.add(end.value);
-            double endValue = endValues.get(i);
-            end.value = animation.getAnimatedFraction() == 1f ? endValue :
-                    begin.value + (endValue - begin.value) * animation.getAnimatedFraction();
-//            Log.e("动画执行进度", end.valueFormat + "     执行进度:" + animation.getAnimatedFraction());
+        float fraction = animation.getAnimatedFraction();
+        if (fraction == 0f || targets.isEmpty()) return;
+        boolean finished = fraction == 1f;
+        for (int i = 0, size = targets.size(); i < size; i++) {
+            int offset = i * 2;
+            double begin = values[offset];
+            double end = values[offset + 1];
+            targets.get(i).value = finished ? end : begin + (end - begin) * fraction;
         }
-//        Log.e("动画数据：", endData.toString());
-        this.animationListener.onAnimation(position, newList);
+        List<T> data = newList;
+        if (finished) clearAnimationData();
+        this.animationListener.onAnimation(position, data);
+    }
+
+    private void clearAnimationData() {
+        targets.clear();
+        newList = null;
     }
 
     public interface AnimationListener<T extends IAnimator> {

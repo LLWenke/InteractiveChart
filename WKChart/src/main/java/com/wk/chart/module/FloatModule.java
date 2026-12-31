@@ -1,7 +1,6 @@
 package com.wk.chart.module;
 
 import com.wk.chart.entry.AbsEntry;
-import com.wk.chart.enumeration.IndexType;
 import com.wk.chart.enumeration.ModuleGroup;
 
 /**
@@ -11,7 +10,7 @@ import com.wk.chart.enumeration.ModuleGroup;
 public class FloatModule extends AbsModule<AbsEntry> {
 
     public FloatModule() {
-        super(ModuleGroup.FLOAT, IndexType.NONE);
+        super(ModuleGroup.FLOAT);
     }
 
     @Override

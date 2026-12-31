@@ -5,22 +5,27 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Matrix;
 import android.graphics.Paint;
+import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
+
+import androidx.annotation.Nullable;
 
 import com.wk.chart.compat.Utils;
 import com.wk.chart.compat.attribute.BaseAttribute;
 import com.wk.chart.drawing.base.AbsDrawing;
 import com.wk.chart.enumeration.PositionType;
+import com.wk.chart.interfaces.DrawingOutlineProvider;
 import com.wk.chart.module.AbsModule;
 import com.wk.chart.render.AbsRender;
 
 /**
  * <p>水印组件</p>
  */
-public class WaterMarkingDrawing extends AbsDrawing<AbsRender<?, ?>, AbsModule<?>> {
+public class WaterMarkingDrawing extends AbsDrawing<AbsRender<?, ?>, AbsModule<?>> implements DrawingOutlineProvider {
     private BaseAttribute attribute;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Matrix matrix = new Matrix();
+    private final RectF queryRect = new RectF();
     private float watermarkWidth, watermarkHeight;
     private Bitmap bitmap = null;
     private Drawable lastDrawable = null;
@@ -79,5 +84,13 @@ public class WaterMarkingDrawing extends AbsDrawing<AbsRender<?, ?>, AbsModule<?
             y = viewRect.top + attribute.waterMarkingMarginVertical;
         }
         matrix.postTranslate(x, y);
+    }
+
+    @Override
+    public boolean visitGeometry(@Nullable RectF area, Visitor visitor) {
+        if (!isGeometryReady() || bitmap == null || bitmap.isRecycled()) return true;
+        queryRect.set(0f, 0f, bitmap.getWidth(), bitmap.getHeight());
+        matrix.mapRect(queryRect);
+        return DrawingOutlineProvider.visitRect(area, visitor, queryRect.left, queryRect.top, queryRect.right, queryRect.bottom);
     }
 }

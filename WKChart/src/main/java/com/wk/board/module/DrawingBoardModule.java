@@ -1,13 +1,10 @@
 package com.wk.board.module;
 
-import com.wk.chart.module.CandleModule;
+import com.wk.chart.module.FloatModule;
 
 /**
  * <p>画板模块</p>
  */
 
-public class DrawingBoardModule extends CandleModule {
-    public DrawingBoardModule() {
-        super();
-    }
+public class DrawingBoardModule extends FloatModule {
 }

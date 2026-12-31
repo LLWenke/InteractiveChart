@@ -16,20 +16,22 @@ import com.wk.chart.compat.attribute.BaseAttribute;
 import com.wk.chart.drawing.AxisDrawing;
 import com.wk.chart.drawing.BorderDrawing;
 import com.wk.chart.drawing.CursorDrawing;
-import com.wk.chart.drawing.ExtremumLabelDrawing;
-import com.wk.chart.drawing.ExtremumTagDrawing;
+import com.wk.chart.drawing.tag.ExtremumTagDrawing;
 import com.wk.chart.drawing.GridLabelDrawing;
 import com.wk.chart.drawing.GridLineDrawing;
 import com.wk.chart.drawing.HighlightDrawing;
 import com.wk.chart.drawing.IndexLabelDrawing;
 import com.wk.chart.drawing.IndexLineDrawing;
 import com.wk.chart.drawing.MACDDrawing;
-import com.wk.chart.drawing.MarkerPointDrawing;
+import com.wk.chart.drawing.tag.OrderMarkingTagDrawing;
 import com.wk.chart.drawing.SARDrawing;
 import com.wk.chart.drawing.VolumeDrawing;
 import com.wk.chart.drawing.WaterMarkingDrawing;
+import com.wk.chart.drawing.base.IndexDrawing;
+import com.wk.chart.drawing.candle.AreaDrawing;
 import com.wk.chart.drawing.candle.CandleDrawing;
 import com.wk.chart.drawing.candle.CandleSelectorDrawing;
+import com.wk.chart.drawing.candle.OHLCDrawing;
 import com.wk.chart.drawing.child.AxisTextMarker;
 import com.wk.chart.drawing.child.GridTextMarker;
 import com.wk.chart.drawing.depth.DepthDrawing;
@@ -41,23 +43,23 @@ import com.wk.chart.drawing.timeLine.BreathingLampDrawing;
 import com.wk.chart.drawing.timeLine.TimeLineDrawing;
 import com.wk.chart.entry.AbsEntry;
 import com.wk.chart.entry.ChartCache;
+import com.wk.chart.entry.IndexEntry;
 import com.wk.chart.enumeration.ClickDrawingID;
 import com.wk.chart.enumeration.DataDisplayType;
-import com.wk.chart.enumeration.ExtremumVisible;
 import com.wk.chart.enumeration.IndexType;
 import com.wk.chart.enumeration.LoadingType;
 import com.wk.chart.enumeration.ModuleGroup;
 import com.wk.chart.enumeration.ModuleLayoutType;
 import com.wk.chart.enumeration.PositionType;
 import com.wk.chart.enumeration.RenderModel;
+import com.wk.chart.enumeration.TagType;
 import com.wk.chart.interfaces.ICacheLoadListener;
 import com.wk.chart.module.AbsModule;
-import com.wk.chart.module.CandleModule;
 import com.wk.chart.module.DepthModule;
 import com.wk.chart.module.FloatModule;
 import com.wk.chart.module.IndexModule;
-import com.wk.chart.module.TimeLineModule;
-import com.wk.chart.module.VolumeModule;
+import com.wk.chart.module.MainModule;
+import com.wk.chart.module.TagModule;
 import com.wk.chart.render.AbsRender;
 
 import org.jetbrains.annotations.NotNull;
@@ -72,7 +74,6 @@ import java.util.Map;
  * 图表布局
  */
 public class ChartLayout extends ConstraintLayout {
-    private static final String TAG = "ChartLayout";
     private final ConstraintSet constraintSet;
     private ICacheLoadListener iCacheLoadListener;
 
@@ -100,31 +101,42 @@ public class ChartLayout extends ConstraintLayout {
      */
     protected void initChartModules(AbsRender<?, ?> render) {
         render.resetChartModules();
-        CandleModule candleModule = buildCandleModule();
-        candleModule.setEnable(true);
-        render.addModule(resetModuleDataDisplayType(candleModule, render));
+        CandleDrawing candles = new CandleDrawing();
+        OHLCDrawing ohlc = new OHLCDrawing();
+        AreaDrawing area = new AreaDrawing();
+        TimeLineDrawing timeLine = new TimeLineDrawing();
+        MainModule mainModule = buildMainModule(candles, ohlc, area, timeLine);
+        mainModule.setEnable(true);
+        render.addModule(mainModule);
 
-        TimeLineModule timeLineModule = buildTimeLineModule();
-        timeLineModule.setEnable(false);
-        render.addModule(resetModuleDataDisplayType(timeLineModule, render));
+        TagModule tags = new TagModule("main-tags", mainModule.getViewport());
+        tags.setEnable(true);
+        tags.addAttachTag(TagType.ORDER_MARKING);
+        OrderMarkingTagDrawing orders = new OrderMarkingTagDrawing();
+        orders.setObstacles(candles, ohlc, area, timeLine);
+        tags.addDrawing(orders);
+        tags.addAttachTag(TagType.EXTREMUM);
+        tags.addDrawing(new ExtremumTagDrawing(ClickDrawingID.ID_EXTREMUM_TAG));
+        initLatestPriceTag(tags, render);
+        render.addModule(tags);
 
-        VolumeModule volumeModule = buildVolumeModule();
+        IndexModule<IndexEntry> volumeModule = buildVolumeModule();
         volumeModule.setEnable(false);
         render.addModule(volumeModule);
 
-        IndexModule macdIndexModule = buildMACDIndexModule();
+        IndexModule<IndexEntry> macdIndexModule = buildMACDIndexModule();
         macdIndexModule.setEnable(false);
         render.addModule(macdIndexModule);
 
-        IndexModule kdjIndexModule = buildKDJIndexModule();
+        IndexModule<IndexEntry> kdjIndexModule = buildKDJIndexModule();
         kdjIndexModule.setEnable(false);
         render.addModule(kdjIndexModule);
 
-        IndexModule rsiIndexModule = buildRSIIndexModule();
+        IndexModule<IndexEntry> rsiIndexModule = buildRSIIndexModule();
         rsiIndexModule.setEnable(false);
         render.addModule(rsiIndexModule);
 
-        IndexModule wrIndexModule = buildWRIndexModule();
+        IndexModule<IndexEntry> wrIndexModule = buildWRIndexModule();
         wrIndexModule.setEnable(false);
         render.addModule(wrIndexModule);
 
@@ -148,48 +160,31 @@ public class ChartLayout extends ConstraintLayout {
     }
 
     /**
-     * 构建蜡烛图模型
+     * 构建主图模型
      *
-     * @return 蜡烛图模型
+     * @param prices 主图支持的行情绘制组件
+     * @return 主图模型
      */
-    private CandleModule buildCandleModule() {
-        CandleModule candleModule = new CandleModule();
-        candleModule.addDrawing(new WaterMarkingDrawing());//水印组件
-        candleModule.addDrawing(new AxisDrawing(5));//axis轴组件
-        candleModule.addDrawing(new GridLineDrawing());//grid轴组件
-        candleModule.addDrawing(new CandleDrawing());//蜡烛图组件
-        candleModule.addDrawing(new IndexLineDrawing(IndexType.CANDLE_MA));//MA组件
-        candleModule.addDrawing(new IndexLabelDrawing(IndexType.CANDLE_MA));//MA指标文字标签组件
-        candleModule.addDrawing(new IndexLineDrawing(IndexType.EMA));//EMA组件
-        candleModule.addDrawing(new IndexLabelDrawing(IndexType.EMA));//EMA指标文字标签组件
-        candleModule.addDrawing(new IndexLineDrawing(IndexType.BOLL));//BOLL指标组件
-        candleModule.addDrawing(new IndexLabelDrawing(IndexType.BOLL));//BOLL指标文字标签组件
-        candleModule.addDrawing(new SARDrawing());//SAR指标组件
-        candleModule.addDrawing(new IndexLabelDrawing(IndexType.SAR));//SAR指标文字标签组件
-        candleModule.addDrawing(new IndexLineDrawing(IndexType.AVL));//AVL指标组件
-        candleModule.addDrawing(new IndexLabelDrawing(IndexType.AVL));//AVL指标文字标签组件
-        candleModule.addDrawing(new MarkerPointDrawing());//标记点绘制组件
-        candleModule.addDrawing(new ExtremumTagDrawing(ClickDrawingID.ID_EXTREMUM_TAG));//极值标签组件
-        candleModule.addDrawing(new BorderDrawing(PositionType.BOTTOM));//边框组件
-        candleModule.addAttachIndex(IndexType.CANDLE_MA);
-        return candleModule;
-    }
-
-    /**
-     * 构建分时图模型
-     *
-     * @return 分时图模型
-     */
-    private TimeLineModule buildTimeLineModule() {
-        TimeLineModule timeLineModule = new TimeLineModule();
-        timeLineModule.addDrawing(new WaterMarkingDrawing());//水印组件
-        timeLineModule.addDrawing(new AxisDrawing(5));//axis轴组件
-        timeLineModule.addDrawing(new GridLineDrawing());//grid轴组件
-        timeLineModule.addDrawing(new TimeLineDrawing());//分时图组件
-        timeLineModule.addDrawing(new BreathingLampDrawing());//呼吸灯组件
-        timeLineModule.addDrawing(new MarkerPointDrawing());//标记点绘制组件
-        timeLineModule.addDrawing(new BorderDrawing(PositionType.BOTTOM));//边框组件
-        return timeLineModule;
+    private MainModule buildMainModule(IndexDrawing<?, ?>... prices) {
+        MainModule mainModule = new MainModule();
+        mainModule.addDrawing(new WaterMarkingDrawing());//水印组件
+        mainModule.addDrawing(new AxisDrawing(5, true, true));//axis轴组件
+        mainModule.addDrawing(new GridLineDrawing());//grid轴组件
+        for (var price : prices) mainModule.addDrawing(price);
+        mainModule.addDrawing(new BreathingLampDrawing());//呼吸灯组件
+        mainModule.addDrawing(new IndexLineDrawing(IndexType.CANDLE_MA));//MA组件
+        mainModule.addDrawing(new IndexLabelDrawing(IndexType.CANDLE_MA));//MA指标文字标签组件
+        mainModule.addDrawing(new IndexLineDrawing(IndexType.EMA));//EMA组件
+        mainModule.addDrawing(new IndexLabelDrawing(IndexType.EMA));//EMA指标文字标签组件
+        mainModule.addDrawing(new IndexLineDrawing(IndexType.BOLL));//BOLL指标组件
+        mainModule.addDrawing(new IndexLabelDrawing(IndexType.BOLL));//BOLL指标文字标签组件
+        mainModule.addDrawing(new SARDrawing());//SAR指标组件
+        mainModule.addDrawing(new IndexLabelDrawing(IndexType.SAR));//SAR指标文字标签组件
+        mainModule.addDrawing(new IndexLineDrawing(IndexType.AVL));//AVL指标组件
+        mainModule.addDrawing(new IndexLabelDrawing(IndexType.AVL));//AVL指标文字标签组件
+        mainModule.addDrawing(new BorderDrawing(PositionType.BOTTOM));//边框组件
+        mainModule.addAttachIndex(IndexType.CANDLE_MA);
+        return mainModule;
     }
 
     /**
@@ -197,15 +192,16 @@ public class ChartLayout extends ConstraintLayout {
      *
      * @return 交易量图模型
      */
-    private VolumeModule buildVolumeModule() {
-        VolumeModule volumeModule = new VolumeModule();
+    private IndexModule<IndexEntry> buildVolumeModule() {
+        IndexModule<IndexEntry> volumeModule = new IndexModule<>(IndexType.VOLUME);
         volumeModule.addDrawing(new GridLineDrawing());//grid轴组件
         volumeModule.addDrawing(new VolumeDrawing());//交易量组件
         volumeModule.addDrawing(new IndexLineDrawing(IndexType.VOLUME_MA));//MA组件
         volumeModule.addDrawing(new IndexLabelDrawing(IndexType.VOLUME_MA));//MA指标文字标签组件
-        volumeModule.addDrawing(new ExtremumLabelDrawing(ExtremumVisible.MAX_VISIBLE));//Axis轴标签组件
+        volumeModule.addDrawing(new AxisDrawing(1, false, false));//Axis轴标签组件
         volumeModule.addDrawing(new BorderDrawing(PositionType.BOTTOM));//边框组件
         volumeModule.addAttachIndex(IndexType.VOLUME_MA);
+        volumeModule.setYScale(0f);
         return volumeModule;
     }
 
@@ -214,8 +210,8 @@ public class ChartLayout extends ConstraintLayout {
      *
      * @return MACD指标图模型
      */
-    protected IndexModule buildMACDIndexModule() {
-        IndexModule macdModule = new IndexModule(IndexType.MACD);
+    protected IndexModule<IndexEntry> buildMACDIndexModule() {
+        IndexModule<IndexEntry> macdModule = new IndexModule<>(IndexType.MACD);
         macdModule.addDrawing(new GridLineDrawing());//grid轴组件
         macdModule.addDrawing(new MACDDrawing());//MACD 指标组件
         macdModule.addDrawing(new IndexLabelDrawing(IndexType.MACD));//MACD 指标文字标签组件
@@ -228,8 +224,8 @@ public class ChartLayout extends ConstraintLayout {
      *
      * @return KDJ指标图模型
      */
-    protected IndexModule buildKDJIndexModule() {
-        IndexModule kdjModule = new IndexModule(IndexType.KDJ);
+    protected IndexModule<IndexEntry> buildKDJIndexModule() {
+        IndexModule<IndexEntry> kdjModule = new IndexModule<>(IndexType.KDJ);
         kdjModule.addDrawing(new IndexLineDrawing(IndexType.KDJ));//KDJ 指标线组件
         kdjModule.addDrawing(new IndexLabelDrawing(IndexType.KDJ));//KDJ 指标文字标签组件
         kdjModule.addDrawing(new BorderDrawing(PositionType.BOTTOM));//边框组件
@@ -241,8 +237,8 @@ public class ChartLayout extends ConstraintLayout {
      *
      * @return RSI指标图模型
      */
-    protected IndexModule buildRSIIndexModule() {
-        IndexModule rsiModule = new IndexModule(IndexType.RSI);
+    protected IndexModule<IndexEntry> buildRSIIndexModule() {
+        IndexModule<IndexEntry> rsiModule = new IndexModule<>(IndexType.RSI);
         rsiModule.addDrawing(new IndexLineDrawing(IndexType.RSI));//RSI 指标线组件
         rsiModule.addDrawing(new IndexLabelDrawing(IndexType.RSI));//RSI 指标文字标签组件
         rsiModule.addDrawing(new BorderDrawing(PositionType.BOTTOM));//边框组件
@@ -254,8 +250,8 @@ public class ChartLayout extends ConstraintLayout {
      *
      * @return WR指标图模型
      */
-    protected IndexModule buildWRIndexModule() {
-        IndexModule wrModule = new IndexModule(IndexType.WR);
+    protected IndexModule<IndexEntry> buildWRIndexModule() {
+        IndexModule<IndexEntry> wrModule = new IndexModule<>(IndexType.WR);
         wrModule.addDrawing(new IndexLineDrawing(IndexType.WR));//WR 指标线组件
         wrModule.addDrawing(new IndexLabelDrawing(IndexType.WR));//WR 指标文字标签组件
         wrModule.addDrawing(new BorderDrawing(PositionType.BOTTOM));//边框组件
@@ -269,7 +265,7 @@ public class ChartLayout extends ConstraintLayout {
      */
     protected DepthModule buildDepthModule() {
         DepthModule depthModule = new DepthModule();
-        depthModule.addDrawing(new AxisDrawing(5));//axis轴组件
+        depthModule.addDrawing(new AxisDrawing(5, true, true));//axis轴组件
         depthModule.addDrawing(new DepthGridDrawing());//深度图grid轴组件
         depthModule.addDrawing(new DepthDrawing());//深度图组件
         depthModule.addDrawing(new DepthPositionDrawing());//深度图盘口组件
@@ -308,11 +304,11 @@ public class ChartLayout extends ConstraintLayout {
     }
 
     /**
-     * @param module 模型
+     * 按数据展示模式配置滚动和最新价标签。
+     * @param tags 主图标签层
      * @param render 渲染器
-     * @return 模型
      */
-    private AbsModule<?> resetModuleDataDisplayType(AbsModule<?> module, AbsRender<?, ?> render) {
+    private void initLatestPriceTag(TagModule tags, AbsRender<?, ?> render) {
         //设置指标模块数据显示类型
         if (render.getAttribute().dataDisplayType == DataDisplayType.REAL_TIME) {
             //禁用右滑
@@ -322,16 +318,14 @@ public class ChartLayout extends ConstraintLayout {
                 render.getAttribute().rightScrollOffset = 250;
             }
             //添加游标指示器组件
-            module.addDrawing(new CursorDrawing(ClickDrawingID.ID_CURSOR));
+            tags.addAttachTag(TagType.LATEST_PRICE);
+            tags.addDrawing(new CursorDrawing(ClickDrawingID.ID_CURSOR));
         } else {
             //启用右滑
             render.getAttribute().enableRightLoadMore = true;
             //消除右固定偏移量
             render.getAttribute().rightScrollOffset = 0;
-            //移除游标指示器组件
-            module.removeDrawing(CursorDrawing.class);
         }
-        return module;
     }
 
     /**
@@ -340,10 +334,9 @@ public class ChartLayout extends ConstraintLayout {
     public void initChart() {
         for (int i = 0, z = getChildCount(); i < z; i++) {
             View view = getChildAt(i);
-            if (!(view instanceof ChartView)) {
+            if (!(view instanceof ChartView chartView)) {
                 continue;
             }
-            ChartView chartView = (ChartView) view;
             AbsRender<?, ?> render = chartView.getRender();
             switch (chartView.getRenderModel()) {
                 case CANDLE://蜡烛图
@@ -356,8 +349,42 @@ public class ChartLayout extends ConstraintLayout {
         }
     }
 
+    private @Nullable MainModule findMainModule(RenderModel renderModel) {
+        return findMainModule(getChartView(renderModel));
+    }
+
+    private @Nullable MainModule findMainModule(@Nullable ChartView chartView) {
+        if (chartView == null) return null;
+        List<AbsModule<AbsEntry>> modules = chartView.getRender().getModules(ModuleGroup.MAIN);
+        for (AbsModule<?> module : modules) {
+            if (module instanceof MainModule mainModule) return mainModule;
+        }
+        return null;
+    }
+
+    /** 切换同一个主图模块的图形类型。 */
+    public boolean setMainIndexType(RenderModel renderModel, @IndexType int indexType) {
+        ChartView chartView = getChartView(renderModel);
+        if (chartView == null) return false;
+        MainModule mainModule = findMainModule(chartView);
+        if (mainModule == null || !mainModule.setMainIndexType(indexType)) return false;
+        chartView.getRender().invalidateFrameGeometry();
+        return true;
+    }
+
+    /** 替换主图叠加指标，保留当前图形类型。 */
+    public boolean setMainAttachIndexSet(RenderModel renderModel, HashSet<Integer> attachIndexSet) {
+        ChartView chartView = getChartView(renderModel);
+        if (chartView == null) return false;
+        MainModule mainModule = findMainModule(chartView);
+        if (mainModule == null || mainModule.getAttachIndexSet().equals(attachIndexSet)) return false;
+        mainModule.setAttachIndexSet(attachIndexSet);
+        chartView.getRender().invalidateFrameGeometry();
+        return true;
+    }
+
     /**
-     * 切换图表组件启用状态
+     * 启用副图指标模块
      *
      * @param renderModel     渲染模型
      * @param moduleIndexType 组件指标类型
@@ -372,7 +399,7 @@ public class ChartLayout extends ConstraintLayout {
     }
 
     /**
-     * 切换图表组件启用状态
+     * 切换副图指标模块启用状态
      *
      * @param renderModel     渲染模型
      * @param moduleIndexType 组件指标类型
@@ -385,38 +412,42 @@ public class ChartLayout extends ConstraintLayout {
             @IndexType int moduleIndexType,
             boolean moduleEnable
     ) {
+        if (moduleGroupType != ModuleGroup.INDEX) return false;
         ChartView chartView = getChartView(renderModel);
         if (null == chartView) return false;
         AbsRender<?, ?> render = chartView.getRender();
         BaseAttribute attribute = render.getAttribute();
-        List<AbsModule<AbsEntry>> modules = render.getModules().get(moduleGroupType);
-        if (null == modules || null == attribute || modules.isEmpty()) {
+        List<AbsModule<AbsEntry>> modules = render.getModules(moduleGroupType);
+        if (null == attribute || modules.isEmpty()) {
             return false;
         }
         boolean state = false;
-        int layoutType = moduleGroupType == ModuleGroup.MAIN ? attribute.mainModuleLayoutType : (
-                moduleGroupType == ModuleGroup.INDEX ? attribute.indexModuleLayoutType :
-                        ModuleLayoutType.OVERLAP
-        );
+        boolean exclusive = moduleEnable && attribute.indexModuleLayoutType == ModuleLayoutType.OVERLAP;
         for (AbsModule<AbsEntry> item : modules) {
-            if (moduleIndexType == item.getModuleIndexType()) {
+            if (!(item instanceof IndexModule<?> indexedModule)) {
+                continue;
+            }
+            if (moduleIndexType == IndexType.NONE) {
+                if (item.isEnable()) {
+                    item.setEnable(false);
+                    state = true;
+                }
+            } else if (moduleIndexType == indexedModule.getPrimaryIndexType()) {
                 if (item.isEnable() != moduleEnable) {
                     item.setEnable(moduleEnable);
                     state = true;
                 }
-            } else if (item.isEnable() && moduleIndexType == IndexType.NONE) {
-                item.setEnable(false);
-                state = true;
-            } else if (item.isEnable() && layoutType == ModuleLayoutType.OVERLAP) {
+            } else if (exclusive && item.isEnable()) {
                 item.setEnable(false);
                 state = true;
             }
         }
+        if (state) render.invalidateFrameGeometry();
         return state;
     }
 
     /**
-     * 重置图表组件附加指标集
+     * 重置副图指标模块的附加指标集
      *
      * @param renderModel     渲染模型
      * @param moduleIndexType 组件指标类型
@@ -428,20 +459,41 @@ public class ChartLayout extends ConstraintLayout {
             @IndexType int moduleIndexType,
             HashSet<Integer> attachIndexSet
     ) {
+        if (moduleGroupType != ModuleGroup.INDEX) return false;
         ChartView chartView = getChartView(renderModel);
         if (null == chartView) return false;
         AbsRender<?, ?> render = chartView.getRender();
-        List<AbsModule<AbsEntry>> modules = render.getModules().get(moduleGroupType);
-        if (null == modules || modules.isEmpty()) {
-            return false;
-        }
+        List<AbsModule<AbsEntry>> modules = render.getModules(moduleGroupType);
         for (AbsModule<AbsEntry> item : modules) {
-            if (moduleIndexType == item.getModuleIndexType()) {
-                item.setAttachIndexSet(attachIndexSet);
+            if (item instanceof IndexModule<?> indexedModule
+                    && moduleIndexType == indexedModule.getPrimaryIndexType()) {
+                indexedModule.setAttachIndexSet(attachIndexSet);
+                render.invalidateFrameGeometry();
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * 重置图表组件附加标签集
+     *
+     * @param renderModel     渲染模型
+     * @param moduleGroupType 模块分组
+     */
+    public boolean moduleAttachTagReset(
+            RenderModel renderModel,
+            @ModuleGroup int moduleGroupType,
+            HashSet<Integer> attachTagSet
+    ) {
+        ChartView chartView = getChartView(renderModel);
+        if (null == chartView) return false;
+        AbsRender<?, ?> render = chartView.getRender();
+        List<AbsModule<AbsEntry>> modules = render.getModules(moduleGroupType);
+        if (modules.size() != 1 || !(modules.get(0) instanceof TagModule tagModule)) return false;
+        tagModule.setAttachTagSet(attachTagSet);
+        render.invalidateFrameGeometry();
+        return true;
     }
 
     /**
@@ -456,21 +508,42 @@ public class ChartLayout extends ConstraintLayout {
         ChartView chartView = getChartView(renderModel);
         if (null == chartView) return null;
         AbsRender<?, ?> render = chartView.getRender();
-        List<AbsModule<AbsEntry>> modules = render.getModules().get(moduleGroupType);
+        List<AbsModule<AbsEntry>> modules = render.getModules(moduleGroupType);
         HashSet<Integer> indexSet = new HashSet<>();
-        if (null == modules || modules.isEmpty()) {
-            indexSet.add(IndexType.NONE);
-            return indexSet;
-        }
         for (AbsModule<AbsEntry> item : modules) {
-            if (item.isEnable()) {
-                indexSet.addAll(item.getAttachIndexSet());
+            if (item.isEnable() && item instanceof IndexModule<?> indexedModule) {
+                indexSet.addAll(indexedModule.getAttachIndexSet());
             }
         }
         if (indexSet.isEmpty()) {
             indexSet.add(IndexType.NONE);
         }
         return indexSet;
+    }
+
+    /**
+     * 获取已启用的模块Attach标签set
+     *
+     * @param renderModel     渲染模型
+     * @param moduleGroupType 模块分组
+     */
+    public @Nullable HashSet<Integer> getEnableModuleAttachTagTypeSet(
+            RenderModel renderModel, @ModuleGroup int moduleGroupType
+    ) {
+        ChartView chartView = getChartView(renderModel);
+        if (null == chartView) return null;
+        AbsRender<?, ?> render = chartView.getRender();
+        List<AbsModule<AbsEntry>> modules = render.getModules(moduleGroupType);
+        HashSet<Integer> tagSet = new HashSet<>();
+        for (AbsModule<AbsEntry> item : modules) {
+            if (item.isEnable() && item instanceof TagModule tagModule) {
+                tagSet.addAll(tagModule.getAttachTagSet());
+            }
+        }
+        if (tagSet.isEmpty()) {
+            tagSet.add(ClickDrawingID.ID_NONE);
+        }
+        return tagSet;
     }
 
     /**
@@ -485,15 +558,11 @@ public class ChartLayout extends ConstraintLayout {
         ChartView chartView = getChartView(renderModel);
         if (null == chartView) return null;
         AbsRender<?, ?> render = chartView.getRender();
-        List<AbsModule<AbsEntry>> modules = render.getModules().get(moduleGroupType);
+        List<AbsModule<AbsEntry>> modules = render.getModules(moduleGroupType);
         HashSet<Integer> indexSet = new HashSet<>();
-        if (null == modules || modules.isEmpty()) {
-            indexSet.add(IndexType.NONE);
-            return indexSet;
-        }
         for (AbsModule<AbsEntry> item : modules) {
-            if (item.isEnable()) {
-                indexSet.add(item.getModuleIndexType());
+            if (item.isEnable() && item instanceof IndexModule<?> indexedModule) {
+                indexSet.add(indexedModule.getPrimaryIndexType());
             }
         }
         if (indexSet.isEmpty()) {
@@ -524,13 +593,20 @@ public class ChartLayout extends ConstraintLayout {
         for (Map.Entry<Integer, List<AbsModule<AbsEntry>>> item : modules.entrySet()) {
             List<ChartCache.TypeEntry> entries = new ArrayList<>();
             for (AbsModule<AbsEntry> module : item.getValue()) {
-                if (!module.isEnable()) continue;
-                entries.add(new ChartCache.TypeEntry(
-                        module.getModuleIndexType(),
-                        module.getAttachIndexSet()
-                ));
+                if (module instanceof TagModule tagModule) {
+                    if (!tagModule.hasValidBinding()) continue;
+                    entries.add(new ChartCache.TypeEntry(tagModule.getKey(), tagModule.isEnable(),
+                            new HashSet<>(tagModule.getAttachTagSet())));
+                } else if (module.isEnable() && module instanceof IndexModule<?> indexedModule) {
+                    entries.add(new ChartCache.TypeEntry(
+                            indexedModule.getPrimaryIndexType(),
+                            new HashSet<>(indexedModule.getAttachIndexSet())
+                    ));
+                }
             }
-            chartCache.putTypeEntry(item.getKey(), entries);
+            if (!entries.isEmpty()) {
+                chartCache.putTypeEntry(item.getKey(), entries);
+            }
         }
         return chartCache;
     }
@@ -550,22 +626,45 @@ public class ChartLayout extends ConstraintLayout {
         render.setCacheMaxScrollOffset(chartCache.cacheMaxScrollOffset);
         render.setCacheCurrentTransX(chartCache.cacheCurrentTransX);
         AbsAdapter<?, ?> adapter = render.getAdapter();
-        if (adapter instanceof CandleAdapter) {
-            CandleAdapter candleAdapter = (CandleAdapter) adapter;
+        if (adapter instanceof CandleAdapter candleAdapter) {
             isNeedLoadData = candleAdapter.isNeedLoadData(chartCache.timeType);
         }
         Map<Integer, List<ChartCache.TypeEntry>> map = chartCache.getTypeEntryCache();
+        moduleEnable(renderModel, ModuleGroup.INDEX, IndexType.NONE, false);
         for (Map.Entry<Integer, List<ChartCache.TypeEntry>> types : map.entrySet()) {
             for (ChartCache.TypeEntry entry : types.getValue()) {
-                moduleEnable(renderModel, types.getKey(), entry.getModuleIndexType());
-                moduleAttachIndexReset(
-                        renderModel,
-                        types.getKey(),
-                        entry.getModuleIndexType(),
-                        entry.getAttachTypeSet()
-                );
+                if (types.getKey() == ModuleGroup.MAIN) {
+                    MainModule mainModule = findMainModule(renderModel);
+                    if (mainModule != null) {
+                        mainModule.setMainIndexType(entry.getModuleIndexType());
+                        mainModule.setAttachIndexSet(entry.getAttachTypeSet());
+                    }
+                } else if (types.getKey() == ModuleGroup.TAG) {
+                    String layerKey = entry.getLayerKey();
+                    if (layerKey == null) {
+                        moduleAttachTagReset(renderModel, types.getKey(), entry.getAttachTypeSet());
+                    } else {
+                        var layers = render.getModules(ModuleGroup.TAG);
+                        for (var layer : layers) {
+                            if (layer instanceof TagModule tag && layerKey.equals(tag.getKey())) {
+                                tag.setEnable(entry.isLayerEnabled());
+                                tag.setAttachTagSet(entry.getAttachTypeSet());
+                                break;
+                            }
+                        }
+                    }
+                } else {
+                    moduleEnable(renderModel, types.getKey(), entry.getModuleIndexType());
+                    moduleAttachIndexReset(
+                            renderModel,
+                            types.getKey(),
+                            entry.getModuleIndexType(),
+                            entry.getAttachTypeSet()
+                    );
+                }
             }
         }
+        render.invalidateFrameGeometry();
         chartView.post(chartView::onViewInit);
         if (null != iCacheLoadListener) {
             this.iCacheLoadListener.onLoadCacheTypes(
@@ -585,8 +684,7 @@ public class ChartLayout extends ConstraintLayout {
     public @Nullable ChartView getChartView(RenderModel renderModel) {
         for (int i = 0, z = getChildCount(); i < z; i++) {
             View view = getChildAt(i);
-            if (view instanceof ChartView) {
-                ChartView chartView = (ChartView) view;
+            if (view instanceof ChartView chartView) {
                 if (renderModel == chartView.getRenderModel()) {
                     return chartView;
                 }

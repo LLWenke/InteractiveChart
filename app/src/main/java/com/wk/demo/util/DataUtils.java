@@ -1,8 +1,10 @@
 
 package com.wk.demo.util;
 
-import android.annotation.SuppressLint;
-import android.os.AsyncTask;
+import android.content.res.AssetManager;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
 
 import com.google.gson.Gson;
 import com.google.gson.reflect.TypeToken;
@@ -11,11 +13,11 @@ import com.wk.chart.compat.Utils;
 import com.wk.chart.entry.AbsEntry;
 import com.wk.chart.entry.CandleEntry;
 import com.wk.chart.entry.DepthEntry;
-import com.wk.chart.enumeration.MarkerPointType;
-import com.wk.demo.MyApp;
+import com.wk.chart.enumeration.OrderMarkingTagType;
 import com.wk.demo.model.DepthWrapper;
 
-import java.io.InputStream;
+import java.io.IOException;
+import java.io.InputStreamReader;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -24,6 +26,7 @@ import java.util.Comparator;
 import java.util.Date;
 import java.util.List;
 import java.util.Random;
+import java.util.concurrent.FutureTask;
 
 /**
  * <p>股票测试数据</p>
@@ -31,42 +34,50 @@ import java.util.Random;
 
 public class DataUtils {
 
-    private static AsyncTask<Void, Void, Void> task;
-    public static List<CandleEntry> candleEntries;
-    public static List<DepthEntry> depthEntries;
+    private static final String TAG = "DataUtils";
+    private static final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private static FutureTask<Void> task;
+    private static int loadVersion;
+    public static List<CandleEntry> candleEntries = Collections.emptyList();
+    public static List<DepthEntry> depthEntries = Collections.emptyList();
 
-    @SuppressLint("StaticFieldLeak")
-    public static void loadData(LoadingListener listener) {
-        task = new AsyncTask<Void, Void, Void>() {
-            @Override
-            protected Void doInBackground(Void... params) {
-                if (Utils.listIsEmpty(candleEntries)) {
-                    candleEntries = DataUtils.getCandleData();
-                }
-                if (Utils.listIsEmpty(depthEntries)) {
-                    depthEntries = DataUtils.getDepthData();
-                }
-                return null;
-            }
-
-            @Override
-            protected void onPostExecute(Void aVoid) {
+    public static void loadData(AssetManager assets, LoadingListener listener) {
+        if (task != null) task.cancel(true);
+        int version = ++loadVersion;
+        var cachedCandles = candleEntries;
+        var cachedDepth = depthEntries;
+        task = new FutureTask<>(() -> {
+            var candles = Utils.listIsEmpty(cachedCandles) ? getCandleData(assets) : cachedCandles;
+            var depth = Utils.listIsEmpty(cachedDepth) ? getDepthData(assets) : cachedDepth;
+            mainHandler.post(() -> {
+                if (version != loadVersion) return;
+                task = null;
+                candleEntries = candles;
+                depthEntries = depth;
                 listener.loadComplete();
-            }
-        }.execute();
+            });
+            return null;
+        });
+        new Thread(task, "DemoDataLoader").start();
     }
 
-    private static List<CandleEntry> getCandleData() {
-        String kLineData;
+    private static String readAsset(AssetManager assets, String name) throws IOException {
+        try (var reader = new InputStreamReader(assets.open(name), StandardCharsets.UTF_8)) {
+            StringBuilder text = new StringBuilder();
+            char[] buffer = new char[8192];
+            int count;
+            while ((count = reader.read(buffer)) != -1) text.append(buffer, 0, count);
+            return text.toString();
+        }
+    }
+
+    private static List<CandleEntry> getCandleData(AssetManager assets) {
         List<CandleEntry> dataList = new ArrayList<>();
         try {
-            InputStream in = MyApp.context.getResources().getAssets().open("kline1.txt");
-            int length = in.available();
-            byte[] buffer = new byte[length];
-            in.read(buffer);
-            kLineData = new String(buffer, StandardCharsets.UTF_8);
+            String kLineData = readAsset(assets, "kline1.txt");
             List<List<String>> lists = (new Gson()).fromJson(kLineData, new TypeToken<List<List<String>>>() {
             }.getType());
+            Random random = new Random();
             for (List<String> list : lists) {
                 String close = list.get(0);
                 String high = list.get(1);
@@ -74,13 +85,16 @@ public class DataUtils {
                 String open = list.get(3);
                 long date = Long.parseLong(list.get(4));
                 String volume = list.get(5);
-                int type = (new Random()).nextInt(20);
                 CandleEntry entry = new CandleEntry(open, high, low, close, volume, new Date(date));
-                entry.setMarkerPointType(type > 3 ? MarkerPointType.NORMAL : type);
+                entry.setMarkerPointType(switch (random.nextInt(20)) {
+                    case 1 -> OrderMarkingTagType.BUY;
+                    case 2 -> OrderMarkingTagType.SELL;
+                    default -> OrderMarkingTagType.NORMAL;
+                });
                 dataList.add(entry);
             }
         } catch (Exception e) {
-            e.printStackTrace();
+            Log.e(TAG, "Unable to load candle data", e);
         }
 
         dataList.sort(Comparator.comparing(AbsEntry::getTime));
@@ -88,13 +102,9 @@ public class DataUtils {
         return dataList;
     }
 
-    private static List<DepthEntry> getDepthData() {
+    private static List<DepthEntry> getDepthData(AssetManager assets) {
         try {
-            InputStream in = MyApp.context.getResources().getAssets().open("depth_data.json");
-            int length = in.available();
-            byte[] buffer = new byte[length];
-            in.read(buffer);
-            String json = new String(buffer, StandardCharsets.UTF_8);
+            String json = readAsset(assets, "depth_data.json");
             Gson gson = new Gson();
             DepthWrapper data = gson.fromJson(json, DepthWrapper.class);
 
@@ -122,20 +132,18 @@ public class DataUtils {
             }
             return depthData;
         } catch (Exception e) {
-            e.printStackTrace();
+            Log.e(TAG, "Unable to load depth data", e);
         }
-        return null;
+        return Collections.emptyList();
     }
 
     public static void destroy() {
+        loadVersion++;
         if (null != task) {
             task.cancel(true);
+            task = null;
         }
-        if (null != candleEntries) {
-            candleEntries.clear();
-        }
-        if (null != depthEntries) {
-            depthEntries.clear();
-        }
+        candleEntries = Collections.emptyList();
+        depthEntries = Collections.emptyList();
     }
 }

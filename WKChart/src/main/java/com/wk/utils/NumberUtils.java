@@ -40,7 +40,22 @@ public class NumberUtils {
      */
     public static BigDecimal parseBigDecimal(double value, int scale) {
         try {
-            return (new BigDecimal(String.valueOf(value))).setScale(scale, RoundingMode.DOWN);
+            return parseBigDecimal(String.valueOf(value), scale);
+        } catch (Exception ignored) {
+            return BigDecimal.ZERO;
+        }
+    }
+
+    /**
+     * 安全解析双精度=>BigDecimal (指定精度)
+     * 这里使用HALF_UP是为了减少double的精度差
+     *
+     * @param value 字符串值
+     * @param scale 精度
+     */
+    public static BigDecimal parseBigDecimal(String value, int scale) {
+        try {
+            return (new BigDecimal(value)).setScale(scale, RoundingMode.DOWN);
         } catch (Exception ignored) {
             return BigDecimal.ZERO;
         }

@@ -8,28 +8,35 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
 
+import com.wk.chart.interfaces.DrawingOutlineProvider;
+import com.wk.chart.drawing.base.PathGeometry;
+
 import com.wk.chart.compat.attribute.CandleAttribute;
 import com.wk.chart.drawing.base.AbsDrawing;
 import com.wk.chart.drawing.child.AxisTextMarker;
 import com.wk.chart.drawing.child.GridTextMarker;
-import com.wk.chart.entry.AbsEntry;
 import com.wk.chart.entry.CandleEntry;
+import com.wk.chart.entry.ValueEntry;
 import com.wk.chart.enumeration.HighLightStyle;
 import com.wk.chart.enumeration.IndexType;
 import com.wk.chart.module.AbsModule;
+import com.wk.chart.module.FloatModule;
+import com.wk.chart.module.IndexModule;
+import com.wk.chart.module.MainModule;
 import com.wk.chart.render.CandleRender;
 
 /**
  * <p>HighlightDrawing</p>
  */
 
-public class HighlightDrawing extends AbsDrawing<CandleRender, AbsModule<AbsEntry>> {
+public class HighlightDrawing extends AbsDrawing<CandleRender, FloatModule> implements DrawingOutlineProvider {
     private static final String TAG = "HighlightDrawing";
     private CandleAttribute attribute;//配置文件
     private final AxisTextMarker axisTextMarker;//axis标签
     private final GridTextMarker gridTextMarker;//grid标签
     private final Paint axisHighlightPaint = new Paint(); //axis高亮线条画笔
     private final Paint gridHighlightPaint = new Paint(); //grid高亮线条画笔
+    private PathGeometry geometry;
     private final Path highlightPath = new Path();//高亮线绘制路径
     private final float[] highlightPoint = new float[2];//高亮线条x，y
 
@@ -39,7 +46,7 @@ public class HighlightDrawing extends AbsDrawing<CandleRender, AbsModule<AbsEntr
     }
 
     @Override
-    public void onInit(CandleRender render, AbsModule<AbsEntry> chartModule) {
+    public void onInit(CandleRender render, FloatModule chartModule) {
         super.onInit(render, chartModule);
         attribute = render.getAttribute();
         axisHighlightPaint.setStyle(Paint.Style.STROKE);
@@ -81,46 +88,43 @@ public class HighlightDrawing extends AbsDrawing<CandleRender, AbsModule<AbsEntr
     @SuppressLint("SwitchIntDef")
     @Override
     public void drawOver(Canvas canvas) {
-        if (!render.isHighlight()) {
-            return;
-        }
-        boolean isReverseMarker;
+        drawHighlight(canvas, null, null);
+    }
+
+    @Override
+    public boolean visitGeometry(RectF area, Visitor visitor) {
+        return !hasGeometryInputs() || drawHighlight(null, area, visitor);
+    }
+
+    private boolean drawHighlight(Canvas canvas, RectF area, Visitor visitor) {
+        if (!render.hasHighlightEntry()) return true;
         float left, top, right, bottom;
         String axisMarkerText, gridMarkerText;
         float[] axisMarkerBuffer, gridMarkerBuffer;
         float highlightX = render.getHighlightPoint()[0];
         float highlightY = render.getHighlightPoint()[1];
-        CandleEntry entry = render.getAdapter().getItem(render.getAdapter().getHighlightIndex());
+        CandleEntry entry = render.getAdapter().getItem(render.getHighlightIndex());
         //获取当前焦点区域内的图表模型
-        AbsModule<AbsEntry> focusModule =
-                attribute.axisHighlightLabelAutoSelect ? render.getFocusModule() : render.getMainModule();
-        //获取高亮点的值
-        switch (focusModule.getModuleIndexType()) {
-            case IndexType.CANDLE://k线图 指标
-            case IndexType.TIME_LINE://分时图 指标
-                highlightPoint[1] = (float) entry.getClose().value;
-                render.mapPoints(focusModule.getMatrix(), highlightPoint);
-                axisMarkerText = entry.getClose().valueFormat;
-                isReverseMarker = false;
-                break;
-            case IndexType.VOLUME://交易量 指标
-                highlightPoint[1] = (float) entry.getVolume().value;
-                render.mapPoints(focusModule.getMatrix(), highlightPoint);
-                axisMarkerText = entry.getVolume().valueFormat;
-                isReverseMarker = true;
-                break;
-            default:
-                highlightPoint[1] = highlightY;
-                render.invertMapPoints(focusModule.getMatrix(), highlightPoint);
-                axisMarkerText = render.getAdapter().getValueFormatter().formatFixed(
-                        highlightPoint[1],
-                        render.getAdapter().getScale().getQuoteScale()
-                );
-                highlightPoint[1] = highlightY;
-                isReverseMarker = true;
-                break;
+        AbsModule<?> focusModule = attribute.axisHighlightLabelAutoSelect ?
+                render.getFocusModule() : render.getMainModule();
+        if (canvas == null && !render.hasGeometryInputs(focusModule)) return true;
+        boolean main = focusModule instanceof MainModule;
+        ValueEntry value = main ? entry.findCloseValue()
+                : focusModule instanceof IndexModule<?> index && index.getPrimaryIndexType() == IndexType.VOLUME
+                ? entry.getIndexValue(IndexType.VOLUME, 0) : null;
+        if (value != null) {
+            highlightPoint[0] = 0f;
+            highlightPoint[1] = (float) value.value;
+            render.mapPoints(focusModule.getMatrix(), highlightPoint);
+            axisMarkerText = value.valueFormat;
+        } else {
+            highlightPoint[0] = highlightX;
+            highlightPoint[1] = highlightY;
+            render.invertMapPoints(focusModule.getMatrix(), highlightPoint);
+            axisMarkerText = render.getAdapter().getValueFormatter().formatFixed(
+                    highlightPoint[1], render.getAdapter().getScale().getQuoteScale());
+            highlightPoint[1] = highlightY;
         }
-
         gridMarkerText = entry.getTimeText();
         highlightPoint[0] = highlightX;
         //axis标签位置区域计算
@@ -135,7 +139,7 @@ public class HighlightDrawing extends AbsDrawing<CandleRender, AbsModule<AbsEntr
                     highlightPoint[0],
                     highlightPoint[1],
                     axisMarkerText,
-                    isReverseMarker
+                    !main
             );
             if (axisMarkerBuffer[0] < (rect.left + rect.width() / 2f)) {
                 left = axisMarkerBuffer[2];
@@ -171,25 +175,43 @@ public class HighlightDrawing extends AbsDrawing<CandleRender, AbsModule<AbsEntr
         if (attribute.highLightStyle != HighLightStyle.NONE) {
             //设置高亮线宽度
             float pointWidth = render.getSubtractSpacePointWidth();
-            axisHighlightPaint.setStrokeWidth(attribute.axisHighlightAutoWidth ? pointWidth : attribute.lineWidth);
-            gridHighlightPaint.setStrokeWidth(attribute.gridHighlightAutoWidth ? pointWidth : attribute.lineWidth);
+            setStrokeWidth(axisHighlightPaint, attribute.axisHighlightAutoWidth ? pointWidth : attribute.lineWidth);
+            setStrokeWidth(gridHighlightPaint, attribute.gridHighlightAutoWidth ? pointWidth : attribute.lineWidth);
             //绘制axis高亮线
             highlightPath.moveTo(left, highlightPoint[1]);
             highlightPath.lineTo(right, highlightPoint[1]);
-            canvas.drawPath(highlightPath, axisHighlightPaint);
-            highlightPath.rewind();
+            if (!drawPath(canvas, area, visitor, axisHighlightPaint)) return false;
             //绘制grid高亮线
             highlightPath.moveTo(highlightPoint[0], top);
             highlightPath.lineTo(highlightPoint[0], bottom);
-            canvas.drawPath(highlightPath, gridHighlightPaint);
-            highlightPath.rewind();
+            if (!drawPath(canvas, area, visitor, gridHighlightPaint)) return false;
         }
         //绘制标签
         if (null != axisTextMarker) {
-            axisTextMarker.onChildViewDraw(canvas, axisMarkerText);
+            if (canvas != null) axisTextMarker.onChildViewDraw(canvas, axisMarkerText);
+            else if (!axisTextMarker.visitGeometry(axisMarkerText, area, visitor)) return false;
         }
         if (null != gridTextMarker) {
-            gridTextMarker.onChildViewDraw(canvas, gridMarkerText);
+            if (canvas != null) gridTextMarker.onChildViewDraw(canvas, gridMarkerText);
+            else return gridTextMarker.visitGeometry(gridMarkerText, area, visitor);
         }
+        return true;
+    }
+
+    private boolean drawPath(Canvas canvas, RectF area, Visitor visitor, Paint paint) {
+        try {
+            if (canvas != null) {
+                canvas.drawPath(highlightPath, paint);
+                return true;
+            }
+            if (geometry == null) geometry = new PathGeometry();
+            return geometry.visit(highlightPath, paint, null, area, visitor);
+        } finally {
+            highlightPath.rewind();
+        }
+    }
+
+    private static void setStrokeWidth(Paint paint, float width) {
+        if (paint.getStrokeWidth() != width) paint.setStrokeWidth(width);
     }
 }

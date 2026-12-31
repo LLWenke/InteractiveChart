@@ -43,7 +43,7 @@ public class MeasureUtils {
         floatHeight = viewRect.height() - maxMargin[1] - maxMargin[3];
         //计算Module的最大水平边距和累计垂直边距(垂直边距包含：模块间隔)
         for (Map.Entry<Integer, List<AbsModule<AbsEntry>>> item : modulesMap.entrySet()) {
-            if (item.getKey() == ModuleGroup.FLOAT) continue;
+            if (item.getKey() == ModuleGroup.FLOAT || item.getKey() == ModuleGroup.TAG) continue;
             maxMargin = getModuleMaxMargin(item.getValue());
             maxModulesHorizontalMargin =
                     Math.max(maxModulesHorizontalMargin, maxMargin[0] + maxMargin[2]);
@@ -93,24 +93,20 @@ public class MeasureUtils {
             BaseAttribute attribute,
             Map<Integer, List<AbsModule<AbsEntry>>> modulesMap
     ) {
-        float viewHeight = 0f, moduleHeight, viewInterval;
+        float viewHeight = 0f;
         for (Map.Entry<Integer, List<AbsModule<AbsEntry>>> item : modulesMap.entrySet()) {
+            if (item.getKey() == ModuleGroup.TAG) continue;
             for (AbsModule<AbsEntry> module : item.getValue()) {
                 if (!module.isEnable()) continue;
                 //计算Module的高度
-                switch (module.getModuleGroup()) {
-                    case ModuleGroup.MAIN://主图
-                        moduleHeight = attribute.mainViewHeight;
-                        viewInterval = attribute.viewInterval;
-                        break;
-                    case ModuleGroup.INDEX:// 指标
-                        moduleHeight = attribute.indexViewHeight;
-                        viewInterval = attribute.viewInterval;
-                        break;
-                    default:
-                        moduleHeight = 0;
-                        viewInterval = 0;
-                        break;
+                int group = module.getModuleGroup();
+                float moduleHeight = 0f, viewInterval = 0f;
+                if (group == ModuleGroup.MAIN) {
+                    moduleHeight = attribute.mainViewHeight;
+                    viewInterval = attribute.viewInterval;
+                } else if (group == ModuleGroup.INDEX) {
+                    moduleHeight = attribute.indexViewHeight;
+                    viewInterval = attribute.viewInterval;
                 }
                 //计算Module的垂直边距
                 float[] maxMargin = getModuleMaxMargin(item.getValue());
@@ -130,7 +126,7 @@ public class MeasureUtils {
     private int getAttachModuleGroupCount(Map<Integer, List<AbsModule<AbsEntry>>> modulesMap) {
         int count = 0;
         for (Map.Entry<Integer, List<AbsModule<AbsEntry>>> item : modulesMap.entrySet()) {
-            if (item.getKey() == ModuleGroup.FLOAT) continue;
+            if (item.getKey() == ModuleGroup.FLOAT || item.getKey() == ModuleGroup.TAG) continue;
             for (AbsModule<AbsEntry> module : item.getValue()) {
                 if (module.isEnable()) {
                     count++;

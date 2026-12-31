@@ -5,6 +5,7 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Rect;
+import android.graphics.RectF;
 import android.text.TextPaint;
 
 import com.wk.chart.R;
@@ -13,17 +14,21 @@ import com.wk.chart.compat.FontStyle;
 import com.wk.chart.compat.Utils;
 import com.wk.chart.compat.attribute.DepthAttribute;
 import com.wk.chart.drawing.base.IndexDrawing;
+import com.wk.chart.drawing.base.PathGeometry;
+import com.wk.chart.interfaces.DrawingOutlineProvider;
 import com.wk.chart.entry.DepthEntry;
 import com.wk.chart.entry.ValueEntry;
 import com.wk.chart.enumeration.IndexType;
 import com.wk.chart.module.DepthModule;
 import com.wk.chart.render.DepthRender;
 
+import static com.wk.chart.interfaces.DrawingOutlineProvider.drawOrVisitText;
+
 /**
  * <p>深度图盘口组件</p>
  */
 
-public class DepthPositionDrawing extends IndexDrawing<DepthRender, DepthModule> {
+public class DepthPositionDrawing extends IndexDrawing<DepthRender, DepthModule> implements DrawingOutlineProvider {
     private static final String TAG = "DepthPositionDrawing";
     private DepthAttribute attribute;//配置文件
     // 盘口标签的画笔
@@ -44,8 +49,8 @@ public class DepthPositionDrawing extends IndexDrawing<DepthRender, DepthModule>
     private int scaleLineLength;
     // 盘口刻度线偏移量
     private float scaleLineOffset;
-    // 盘口买高、卖低
-    private ValueEntry bidHigh, askLow;
+    private final Rect textBounds = new Rect();
+    private PathGeometry geometry;
     // 盘口买、卖标签
     private String bidLabel, askLabel;
     // 盘口刻度上、中位置
@@ -98,20 +103,37 @@ public class DepthPositionDrawing extends IndexDrawing<DepthRender, DepthModule>
     }
 
     @Override
-    public void onComputation(int begin, int end, int current, float[] extremum) {
-        DepthEntry entry = render.getAdapter().getItem(current);
-        ValueEntry price = entry.getPrice();
-        int type = entry.getType();
-        if (type == DepthAdapter.BID && (null == bidHigh || price.value >= bidHigh.value)) {
-            bidHigh = price;
-        } else if (type == DepthAdapter.ASK && (null == askLow || price.value <= askLow.value)) {
-            askLow = price;
-        }
+    public void computeEntries(int begin, int end, float[] extremum) {
+        // 绘制和查询在 drawPosition 中共用盘口计算。
     }
 
     @Override
     public void onDraw(Canvas canvas, int begin, int end, float[] extremum) {
-        if (null == askLow || null == bidHigh) return;
+        canvas.save();
+        canvas.clipRect(viewRect);
+        drawPosition(canvas, null, null, begin, end);
+        canvas.restore();
+    }
+
+    @Override
+    public boolean visitGeometry(RectF area, Visitor visitor) {
+        return !hasGeometryInputs() || (area != null && !RectF.intersects(viewRect, area))
+                || drawPosition(null, area, visitor, render.getBegin(), render.getEnd());
+    }
+
+    private boolean drawPosition(Canvas canvas, RectF area, Visitor visitor, int begin, int end) {
+        ValueEntry bidHigh = null, askLow = null;
+        for (int current = begin; current < end; current++) {
+            DepthEntry entry = render.getAdapter().getItem(current);
+            ValueEntry price = entry.getPrice();
+            int type = entry.getType();
+            if (type == DepthAdapter.BID && (bidHigh == null || price.value >= bidHigh.value)) {
+                bidHigh = price;
+            } else if (type == DepthAdapter.ASK && (askLow == null || price.value <= askLow.value)) {
+                askLow = price;
+            }
+        }
+        if (askLow == null || bidHigh == null) return true;
         String diffLabel = render.getAdapter().getValueFormatter().formatFixed(
                 askLow.value - bidHigh.value, render.getAdapter().getScale().getQuoteScale());
         float bidPriceWidth = labelPaint.measureText(bidHigh.valueFormat, 0, bidHigh.valueFormat.length());
@@ -123,54 +145,42 @@ public class DepthPositionDrawing extends IndexDrawing<DepthRender, DepthModule>
         float rectTop = top + scaleLineLength + attribute.labelSize + 30f;
         float bidRectOffset = (rectSize - bidLabelRect.height()) / 2f;
         float askRectOffset = (rectSize - askLabelRect.height()) / 2f;
+        scalePath.rewind();
         scalePath.moveTo(left, top + scaleLineLength);
         scalePath.lineTo(left, top);
         scalePath.lineTo(right, top);
         scalePath.lineTo(right, top + scaleLineLength);
-        canvas.save();
-        canvas.clipRect(viewRect);
-        canvas.drawPath(scalePath, scalePaint);
-        canvas.drawText(diffLabel, left + offset, top + scaleLineOffset + labelHeight, labelPaint);
-        canvas.drawText(
-                bidHigh.valueFormat,
+        if (canvas != null) canvas.drawPath(scalePath, scalePaint);
+        else {
+            if (geometry == null) geometry = new PathGeometry();
+            if (!geometry.visit(scalePath, scalePaint, viewRect, area, visitor)) return false;
+        }
+        if (!drawOrVisitText(canvas, area, visitor, viewRect, diffLabel, left + offset, top + scaleLineOffset + labelHeight, labelPaint, textBounds)) return false;
+        if (!drawOrVisitText(canvas, area, visitor, viewRect, bidHigh.valueFormat,
                 left - bidPriceWidth - labelMargin,
                 top - scaleLineOffset + labelHeightHalf,
-                labelPaint
-        );
-        canvas.drawText(
-                askLow.valueFormat,
+                labelPaint, textBounds)) return false;
+        if (!drawOrVisitText(canvas, area, visitor, viewRect, askLow.valueFormat,
                 right + labelMargin,
                 top - scaleLineOffset + labelHeightHalf,
-                labelPaint
-        );
-        canvas.drawText(
-                bidLabel,
+                labelPaint, textBounds)) return false;
+        if (!drawOrVisitText(canvas, area, visitor, viewRect, bidLabel,
                 left - rectSizeHalf - bidLabelRect.width() - labelMargin,
                 rectTop + bidLabelRect.height() - bidRectOffset,
-                bidPaint
-        );
-        canvas.drawText(
-                askLabel,
+                bidPaint, textBounds)) return false;
+        if (!drawOrVisitText(canvas, area, visitor, viewRect, askLabel,
                 right + rectSizeHalf + labelMargin,
                 rectTop + askLabelRect.height() - askRectOffset,
-                askPaint
-        );
-        canvas.drawRect(
-                left - rectSizeHalf,
-                rectTop,
-                left + rectSizeHalf,
-                rectTop + rectSize,
-                bidPaint
-        );
-        canvas.drawRect(
-                right - rectSizeHalf,
-                rectTop,
-                right + rectSizeHalf,
-                rectTop + rectSize,
-                askPaint
-        );
-        scalePath.rewind();
-        canvas.restore();
+                askPaint, textBounds)) return false;
+        if (canvas != null) {
+            canvas.drawRect(left - rectSizeHalf, rectTop, left + rectSizeHalf, rectTop + rectSize, bidPaint);
+            canvas.drawRect(right - rectSizeHalf, rectTop, right + rectSizeHalf, rectTop + rectSize, askPaint);
+            return true;
+        }
+        return DrawingOutlineProvider.visitClippedRect(area, visitor, viewRect, left - rectSizeHalf, rectTop,
+                left + rectSizeHalf, rectTop + rectSize)
+                && DrawingOutlineProvider.visitClippedRect(area, visitor, viewRect, right - rectSizeHalf,
+                rectTop, right + rectSizeHalf, rectTop + rectSize);
     }
 
     @Override

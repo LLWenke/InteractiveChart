@@ -1,15 +1,11 @@
 
 package com.wk.chart.render;
 
-import android.annotation.SuppressLint;
 import android.graphics.Matrix;
 import android.graphics.RectF;
 
 import com.wk.chart.adapter.CandleAdapter;
 import com.wk.chart.compat.attribute.CandleAttribute;
-import com.wk.chart.entry.AbsEntry;
-import com.wk.chart.enumeration.IndexType;
-import com.wk.chart.module.AbsModule;
 
 /**
  * <p>CandleRender 蜡烛图渲染器</p>
@@ -36,36 +32,25 @@ public class CandleRender extends AbsRender<CandleAdapter, CandleAttribute> {
         zoom(mainModule.getMatrix(), mainModule.getRect(), attribute.visibleCount, x, y);
     }
 
-    /**
-     * 计算显示区域内 X,Y 轴的范围(此处重写目的是扩大 X,Y 轴的范围)
-     */
-    @SuppressLint("SwitchIntDef")
     @Override
-    protected void computeExtremumValue(float[] extremum, AbsModule<AbsEntry> chartModule) {
-        final float deltaYScale = chartModule.getDeltaY() * chartModule.getYScale();
-        //默认Y轴最大值和最小值全部进行比例缩放
-        if (chartModule.getModuleIndexType() == IndexType.VOLUME) {//交易量需要底部对齐，所以不做Y轴最小值的缩放,只缩放Y轴最大值
-            extremum[1] = (float) chartModule.getMinY().value;
-            if (deltaYScale > 0) {
-                extremum[3] = (float) chartModule.getMaxY().value + deltaYScale;
-            } else {
-                extremum[3] = (float) (chartModule.getMaxY().value + chartModule.getMaxY().value
-                        * chartModule.getYScale());
-            }
-        } else {
-            if (deltaYScale > 0) {
-                extremum[1] = (float) chartModule.getMinY().value - deltaYScale;
-                extremum[3] = (float) chartModule.getMaxY().value + deltaYScale;
-            } else {
-                extremum[1] = (float) (chartModule.getMinY().value - chartModule.getMinY().value
-                        * chartModule.getYScale());
-                extremum[3] = (float) (chartModule.getMaxY().value + chartModule.getMaxY().value
-                        * chartModule.getYScale());
-            }
+    protected void resolveHighlight() {
+        Matrix matrix = mainModule.getMatrix();
+        contentPts[0] = begin;
+        contentPts[1] = 0f;
+        contentPts[2] = end;
+        contentPts[3] = 0f;
+        mapPoints(matrix, contentPts);
+        float left = contentPts[0];
+        float width = contentPts[2] - left;
+        if (!(width > 0f)) {
+            return;
         }
-        if (extremum[1] == 0 && extremum[3] == 0) {
-            extremum[3] = 1;
-        }
+        float[] point = getHighlightPoint();
+        double step = (double) width / (end - begin);
+        // 触点落在两根蜡烛的边界时，选择左边一根。
+        int offset = (int) Math.ceil((point[0] - left) / step) - 1;
+        offset = Math.clamp(offset, 0, end - begin - 1);
+        setResolvedHighlight(begin + offset, (float) (left + (offset + 0.5) * step), point[1]);
     }
 
     /**
